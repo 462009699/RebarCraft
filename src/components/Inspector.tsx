@@ -1,7 +1,7 @@
 import type { GraphNode, Item } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
-import { getNodeDef } from '../nodes';
-import { useAppStore } from '../store';
+import { exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
+import { downloadRebarGroup, useAppStore } from '../store';
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -23,9 +23,21 @@ function ItemInspector({ item }: { item: Item }) {
 
   const result = results[item.id];
   const params = item.graph.nodes
-    .filter((n) => n.data.kind === 'param.number' && n.data.props.exposed !== false)
+    .filter(
+      (n) =>
+        (n.data.kind === 'param.number' || n.data.kind === 'param.point') &&
+        n.data.props.exposed !== false,
+    )
     .sort((a, b) => String(a.data.props.label).localeCompare(String(b.data.props.label)));
   const refs = item.graph.nodes.filter((n) => n.data.kind.startsWith('ref.'));
+  const currentIndex = items.findIndex((i) => i.id === item.id);
+  const earlier = items.slice(0, Math.max(0, currentIndex));
+  const rebarTargets = earlier.filter((i) => i.kind === 'rebar');
+  const paramTargets = earlier.filter((i) =>
+    i.graph.nodes.some(
+      (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
+    ),
+  );
   const issues = result?.issues ?? [];
   const construction = item.kind === 'construction' ? result?.construction : undefined;
   const rebars = item.kind === 'rebar' ? result?.rebars ?? [] : [];
@@ -51,6 +63,15 @@ function ItemInspector({ item }: { item: Item }) {
             onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
           />
         </div>
+        {item.kind === 'rebar' ? (
+          <button
+            className="ghost-button compact-button"
+            onClick={() => downloadRebarGroup(item.id)}
+            title="单独保存此钢筋组节点图，方便复用"
+          >
+            保存模板
+          </button>
+        ) : null}
       </div>
 
       <div className="section">
@@ -104,56 +125,195 @@ function ItemInspector({ item }: { item: Item }) {
       <div className="section">
         <div className="section-title">参数 {params.length ? `(${params.length})` : ''}</div>
         {params.length ? (
-          params.map((node) => (
-            <div className="param-row" key={node.id}>
-              <div className="param-label">
-                <span>{String(node.data.props.label ?? '参数')}</span>
-                <code>{String(node.data.props.key ?? '')}</code>
+          params.map((node) =>
+            node.data.kind === 'param.point' ? (
+              <div className="param-point-row" key={node.id}>
+                <div className="param-point-head">
+                  <div className="param-label">
+                    <span>{String(node.data.props.label ?? '控制点')}</span>
+                    <code>{String(node.data.props.key ?? '')}</code>
+                  </div>
+                  <span className="param-unit">{String(node.data.props.unit ?? 'mm')}</span>
+                </div>
+                <div className="param-point-inputs">
+                  <label className="xy-field">
+                    <span>X</span>
+                    <input
+                      type="number"
+                      value={Number(node.data.props.x ?? 0)}
+                      step={node.data.props.step ?? 1}
+                      onChange={(e) =>
+                        updateNodeProps(item.id, node.id, { x: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label className="xy-field">
+                    <span>Y</span>
+                    <input
+                      type="number"
+                      value={Number(node.data.props.y ?? 0)}
+                      step={node.data.props.step ?? 1}
+                      onChange={(e) =>
+                        updateNodeProps(item.id, node.id, { y: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                </div>
               </div>
-              <div className="param-value">
-                <input
-                  type="number"
-                  value={Number(node.data.props.value ?? 0)}
-                  min={node.data.props.min}
-                  max={node.data.props.max}
-                  step={node.data.props.step ?? 1}
-                  onChange={(e) =>
-                    updateNodeProps(item.id, node.id, { value: Number(e.target.value) })
-                  }
-                />
-                <span>{String(node.data.props.unit ?? '')}</span>
+            ) : (
+              <div className="param-row" key={node.id}>
+                <div className="param-label">
+                  <span>{String(node.data.props.label ?? '参数')}</span>
+                  <code>{String(node.data.props.key ?? '')}</code>
+                </div>
+                <div className="param-value">
+                  <input
+                    type="number"
+                    value={Number(node.data.props.value ?? 0)}
+                    min={node.data.props.min}
+                    max={node.data.props.max}
+                    step={node.data.props.step ?? 1}
+                    onChange={(e) =>
+                      updateNodeProps(item.id, node.id, { value: Number(e.target.value) })
+                    }
+                  />
+                  <span>{String(node.data.props.unit ?? '')}</span>
+                </div>
               </div>
-            </div>
-          ))
+            ),
+          )
         ) : (
-          <div className="muted">该对象没有暴露参数。可在节点图中添加「数值参数」节点。</div>
+          <div className="muted">该对象没有暴露参数。可在节点图中添加「数值参数」或「控制点参数」节点。</div>
         )}
         {params.length ? (
-          <div className="muted">参数来自节点图；修改后{ evaluationMode === 'auto' ? '立即重算。' : '等待运行。'}</div>
+          <div className="muted">参数来自节点图；控制点可在图形中直接拖动，修改后{ evaluationMode === 'auto' ? '立即重算。' : '等待运行。'}</div>
         ) : null}
       </div>
 
       <div className="section">
-        <div className="section-title">引用</div>
+        <div className="section-title">引用 {refs.length ? `(${refs.length})` : ''}</div>
         {refs.length ? (
           refs.map((node) => {
-            const target = items.find((i) => i.id === node.data.props.targetItemId);
-            return (
-              <button
-                className="ref-row"
-                key={node.id}
-                onClick={() => selectNode(node.id)}
-                title="定位到引用节点"
-              >
-                <span>{getNodeDef(node.data.kind)?.label ?? node.data.kind}</span>
-                <strong>
-                  {target?.name ?? '未选择'}
-                  {node.data.kind === 'ref.param' && node.data.props.paramKey
-                    ? ` / ${String(node.data.props.paramKey)}`
-                    : ''}
-                </strong>
-              </button>
-            );
+            const customLabel = String(node.data.props.label ?? '').trim();
+            const displayLabel = customLabel || getNodeDef(node.data.kind)?.label || node.data.kind;
+            if (node.data.kind === 'ref.construction') {
+              return (
+                <div className="ref-card" key={node.id}>
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">{displayLabel}</span>
+                    <button
+                      className="icon-button"
+                      onClick={() => selectNode(node.id)}
+                      title="定位到节点图"
+                    >
+                      ↗
+                    </button>
+                  </div>
+                  <div className="ref-card-fixed">构造线（固定）</div>
+                </div>
+              );
+            }
+
+            if (node.data.kind === 'ref.rebarGroup') {
+              const targetId = String(node.data.props.targetItemId ?? '');
+              const validTarget = rebarTargets.some((t) => t.id === targetId);
+              return (
+                <div className={`ref-card ${!validTarget ? 'is-unbound' : ''}`} key={node.id}>
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">{displayLabel}</span>
+                    <button
+                      className="icon-button"
+                      onClick={() => selectNode(node.id)}
+                      title="定位到节点图（可改显示名）"
+                    >
+                      ↗
+                    </button>
+                  </div>
+                  <select
+                    className="ref-select"
+                    value={validTarget ? targetId : ''}
+                    onChange={(e) =>
+                      updateNodeProps(item.id, node.id, { targetItemId: e.target.value })
+                    }
+                  >
+                    <option value="">未选择钢筋组</option>
+                    {rebarTargets.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            }
+
+            if (node.data.kind === 'ref.param') {
+              const targetId = String(node.data.props.targetItemId ?? '');
+              const targetItem = paramTargets.find((t) => t.id === targetId);
+              const targetParams = targetItem
+                ? targetItem.graph.nodes.filter(
+                    (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
+                  )
+                : [];
+              const paramKey = String(node.data.props.paramKey ?? '');
+              const validParam = targetParams.some((p) => String(p.data.props.key ?? '') === paramKey);
+              return (
+                <div
+                  className={`ref-card ${!targetItem || !validParam ? 'is-unbound' : ''}`}
+                  key={node.id}
+                >
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">{displayLabel}</span>
+                    <button
+                      className="icon-button"
+                      onClick={() => selectNode(node.id)}
+                      title="定位到节点图（可改显示名）"
+                    >
+                      ↗
+                    </button>
+                  </div>
+                  <div className="ref-select-pair">
+                    <select
+                      className="ref-select"
+                      value={targetItem ? targetId : ''}
+                      onChange={(e) => {
+                        const nextTarget = paramTargets.find((t) => t.id === e.target.value);
+                        const firstParam = nextTarget?.graph.nodes.find(
+                          (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
+                        );
+                        updateNodeProps(item.id, node.id, {
+                          targetItemId: e.target.value,
+                          paramKey: String(firstParam?.data.props.key ?? ''),
+                        });
+                      }}
+                    >
+                      <option value="">对象…</option>
+                      {paramTargets.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="ref-select"
+                      value={validParam ? paramKey : ''}
+                      onChange={(e) =>
+                        updateNodeProps(item.id, node.id, { paramKey: e.target.value })
+                      }
+                    >
+                      <option value="">参数…</option>
+                      {targetParams.map((p) => (
+                        <option key={p.id} value={String(p.data.props.key)}>
+                          {String(p.data.props.label ?? p.data.props.key)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            }
+
+            return null;
           })
         ) : (
           <div className="muted">该对象没有引用其他对象。</div>
@@ -193,16 +353,21 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
 
   const def = getNodeDef(node.data.kind);
   if (!def) return <div className="inspector">未知节点类型</div>;
+  const inputPorts = getNodeInputs(def, node);
 
   const currentIndex = items.findIndex((i) => i.id === item.id);
   const earlier = items.slice(0, Math.max(0, currentIndex));
   const paramTargets = earlier.filter((i) =>
-    i.graph.nodes.some((n) => n.data.kind === 'param.number'),
+    i.graph.nodes.some(
+      (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
+    ),
   );
   const rebarTargets = earlier.filter((i) => i.kind === 'rebar');
   const targetItem = items.find((i) => i.id === node.data.props.targetItemId);
   const targetParams = targetItem
-    ? targetItem.graph.nodes.filter((n) => n.data.kind === 'param.number')
+    ? targetItem.graph.nodes.filter(
+        (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
+      )
     : [];
   const nodeIssues = (results[item.id]?.issues ?? []).filter((i) => i.nodeId === node.id);
 
@@ -262,9 +427,85 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
         </div>
       ) : null}
 
+      {node.data.kind === 'param.point' ? (
+        <div className="section">
+          <div className="section-title">控制点设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>参数键</label>
+            <input value={String(node.data.props.key ?? '')} readOnly />
+          </div>
+          <div className="field-pair">
+            <div className="field">
+              <label>X</label>
+              <input
+                type="number"
+                value={Number(node.data.props.x ?? 0)}
+                step={node.data.props.step ?? 1}
+                onChange={(e) => updateNodeProps(item.id, node.id, { x: Number(e.target.value) })}
+              />
+            </div>
+            <div className="field">
+              <label>Y</label>
+              <input
+                type="number"
+                value={Number(node.data.props.y ?? 0)}
+                step={node.data.props.step ?? 1}
+                onChange={(e) => updateNodeProps(item.id, node.id, { y: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+          <div className="field-pair">
+            <div className="field">
+              <label>拖拽步进</label>
+              <input
+                type="number"
+                min={0.1}
+                step={1}
+                value={Number(node.data.props.step ?? 1)}
+                onChange={(e) =>
+                  updateNodeProps(item.id, node.id, { step: Math.max(0.1, Number(e.target.value)) })
+                }
+              />
+            </div>
+            <div className="field">
+              <label>单位</label>
+              <input
+                value={String(node.data.props.unit ?? 'mm')}
+                onChange={(e) => updateNodeProps(item.id, node.id, { unit: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="field row">
+            <label>暴露到图形与属性面板</label>
+            <input
+              type="checkbox"
+              checked={node.data.props.exposed !== false}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { exposed: e.target.checked })
+              }
+            />
+          </div>
+        </div>
+      ) : null}
+
       {node.data.kind === 'ref.param' ? (
         <div className="section">
           <div className="section-title">引用设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：盖梁宽、保护层"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
           <div className="field">
             <label>前序对象</label>
             <select
@@ -272,7 +513,7 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               onChange={(e) => {
                 const nextTarget = items.find((i) => i.id === e.target.value);
                 const firstParam = nextTarget?.graph.nodes.find(
-                  (n) => n.data.kind === 'param.number',
+                  (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
                 );
                 updateNodeProps(item.id, node.id, {
                   targetItemId: e.target.value,
@@ -302,13 +543,21 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               ))}
             </select>
           </div>
-          <div className="muted">只能引用列表中更靠前的对象参数。</div>
+          <div className="muted">自定义显示名后，在图形视图的属性栏即可直接识别并下拉切换。</div>
         </div>
       ) : null}
 
       {node.data.kind === 'ref.rebarGroup' ? (
         <div className="section">
           <div className="section-title">引用设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：顶筋、底筋、箍筋"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
           <div className="field">
             <label>前序钢筋组</label>
             <select
@@ -323,14 +572,106 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               ))}
             </select>
           </div>
-          <div className="muted">可用于复用几何，或接到「求交」节点。</div>
+          <div className="muted">自定义显示名后，保存为模板复用时在属性栏即可一键下拉重新绑定。</div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'geom.rayFirstHit' ? (
+        <div className="section">
+          <div className="section-title">投影设置</div>
+          <div className="field">
+            <label>退距方式</label>
+            <select
+              value={String(node.data.props.clearanceMode ?? 'normal')}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { clearanceMode: e.target.value })
+              }
+            >
+              <option value="normal">垂直净距（点到目标垂距 = 退距）</option>
+              <option value="alongRay">沿射线回退（沿反方向退固定距离）</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>切向朝向</label>
+            <select
+              value={String(node.data.props.tangentSide ?? 'right')}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { tangentSide: e.target.value })
+              }
+            >
+              <option value="right">右转（沿射线面向目标向右）</option>
+              <option value="left">左转（沿射线面向目标向左）</option>
+              <option value="alongRay">顺射线滑移（与射线呈锐角）</option>
+            </select>
+          </div>
+          <div className="muted">
+            几何体端口支持多连，按退距后最近落点取首个命中；若不同目标净距不同，可先经过「净距目标」节点。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'geom.clearanceTarget' ? (
+        <div className="section">
+          <div className="section-title">说明</div>
+          <div className="muted">
+            为单个几何体指定独立净距后接入「沿向量投影」。勾选「含钢筋半径」时，命中钢筋会自动额外叠加被交钢筋半径（d/2）。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'math.expr' ? (
+        <div className="section">
+          <div className="section-title">表达式设置</div>
+          <div className="field">
+            <label>表达式</label>
+            <input
+              placeholder="例如：(a + b) / 2 或 hypot(a, b)"
+              value={String(node.data.props.expression ?? '')}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { expression: e.target.value })
+              }
+            />
+          </div>
+          <div className="field row">
+            <label>输入变量数（a ~ i）</label>
+            <div className="node-stepper">
+              <button
+                type="button"
+                className="stepper-btn"
+                disabled={exprInputCount(node) <= 1}
+                onClick={() =>
+                  updateNodeProps(item.id, node.id, {
+                    inputCount: Math.max(1, exprInputCount(node) - 1),
+                  })
+                }
+              >
+                -
+              </button>
+              <span className="stepper-count">{exprInputCount(node)}</span>
+              <button
+                type="button"
+                className="stepper-btn"
+                disabled={exprInputCount(node) >= 9}
+                onClick={() =>
+                  updateNodeProps(item.id, node.id, {
+                    inputCount: Math.min(9, exprInputCount(node) + 1),
+                  })
+                }
+              >
+                +
+              </button>
+            </div>
+          </div>
+          <div className="muted">
+            支持 + - * / % ^ ()、变量 a~i（不区分大小写）、常量 pi，以及 abs、sqrt、min、max、hypot、pow、round、floor、ceil、sin/cos/tan、sind/cosd/tand（角度制）等函数。
+          </div>
         </div>
       ) : null}
 
       <div className="section">
         <div className="section-title">输入</div>
-        {def.inputs.length ? (
-          def.inputs.map((port) => {
+        {inputPorts.length ? (
+          inputPorts.map((port) => {
             const incoming = edges.filter(
               (e) => e.target === node.id && e.targetHandle === port.name,
             );

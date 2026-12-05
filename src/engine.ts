@@ -11,7 +11,7 @@ import {
   type Rebar,
   type Severity,
 } from './model';
-import { getNodeDef } from './nodes';
+import { getNodeDef, getNodeInputs } from './nodes';
 import {
   arcCount,
   isChainContinuous,
@@ -68,7 +68,7 @@ function resolveInputs(
   const def = getNodeDef(node.data.kind);
   if (!def) throw new Error(`未知节点类型：${node.data.kind}`);
   const inputs: Record<string, any> = {};
-  for (const port of def.inputs) {
+  for (const port of getNodeInputs(def, node)) {
     const incoming = edges.filter(
       (e) => e.target === node.id && e.targetHandle === port.name,
     );

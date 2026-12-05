@@ -38,7 +38,24 @@ export interface PointList {
   points: Vec2[];
 }
 
-export type Geometry = Construction | Loop | Chain | Curve | Rebar | Rebar[];
+export type RayClearanceMode = 'normal' | 'alongRay';
+export type RayTangentSide = 'right' | 'left' | 'alongRay';
+
+export interface ClearanceTarget {
+  kind: 'clearanceTarget';
+  geometry: Geometry;
+  clearance: number;
+  includeRebarRadius: boolean;
+}
+
+export type Geometry =
+  | Construction
+  | Loop
+  | Chain
+  | Curve
+  | Rebar
+  | Rebar[]
+  | ClearanceTarget;
 
 export type ValueType =
   | 'number'
@@ -71,6 +88,7 @@ export interface NodeDef {
   label: string;
   category: NodeCategory;
   inputs: PortDef[];
+  getInputs?: (node: GraphNode) => PortDef[];
   outputs: PortDef[];
   defaultProps?: Record<string, unknown>;
   defaultValues?: Record<string, unknown>;

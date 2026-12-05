@@ -11,6 +11,10 @@ export function toScreen(p: Vec2, view: View): Vec2 {
   return { x: view.tx + p.x * view.scale, y: view.ty - p.y * view.scale };
 }
 
+export function toWorld(p: Vec2, view: View): Vec2 {
+  return { x: (p.x - view.tx) / view.scale, y: (view.ty - p.y) / view.scale };
+}
+
 const fmt = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
 function arcSegmentPath(arc: ArcCurve, view: View): string {

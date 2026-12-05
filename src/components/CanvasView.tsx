@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Rebar } from '../model';
-import { bboxOfLoop, bboxOfRebars } from '../geometry';
+import { bboxOfLoop, bboxOfPoints, bboxOfRebars } from '../geometry';
 import { chainToScreenPath, loopToScreenPath, toScreen, type View } from '../path';
 import { useAppStore } from '../store';
 
@@ -22,6 +22,7 @@ export function CanvasView() {
   const results = useAppStore((s) => s.results);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectItem = useAppStore((s) => s.selectItem);
+  const updateNodeProps = useAppStore((s) => s.updateNodeProps);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
   const runAll = useAppStore((s) => s.runAll);
@@ -31,6 +32,7 @@ export function CanvasView() {
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ scale: 0.6, tx: 120, ty: 560 });
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const didFit = useRef(false);
   const panRef = useRef<{
     id: number;
@@ -38,6 +40,18 @@ export function CanvasView() {
     y: number;
     tx: number;
     ty: number;
+  } | null>(null);
+  const dragPointRef = useRef<{
+    pointerId: number;
+    itemId: string;
+    nodeId: string;
+    step: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
   } | null>(null);
 
   const constructionItem = items.find((i) => i.kind === 'construction');
@@ -53,6 +67,41 @@ export function CanvasView() {
     [items],
   );
 
+  const controlPoints = useMemo(() => {
+    const activeItem = items.find((i) => i.id === selectedItemId && i.visible);
+    if (!activeItem) return [];
+    const color = activeItem.kind === 'construction' ? '#60a5fa' : activeItem.color ?? '#38bdf8';
+    const list: Array<{
+      key: string;
+      itemId: string;
+      nodeId: string;
+      label: string;
+      x: number;
+      y: number;
+      step: number;
+      color: string;
+      selected: boolean;
+    }> = [];
+    for (const node of activeItem.graph.nodes) {
+      if (node.data.kind !== 'param.point' || node.data.props.exposed === false) continue;
+      const x = Number(node.data.props.x ?? 0);
+      const y = Number(node.data.props.y ?? 0);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      list.push({
+        key: `${activeItem.id}:${node.id}`,
+        itemId: activeItem.id,
+        nodeId: node.id,
+        label: String(node.data.props.label ?? '控制点'),
+        x,
+        y,
+        step: Number(node.data.props.step ?? 1),
+        color,
+        selected: true,
+      });
+    }
+    return list;
+  }, [items, selectedItemId]);
+
   const bbox = useMemo(() => {
     let box: Box | null = null;
     if (constructionItem?.visible && construction) {
@@ -62,8 +111,14 @@ export function CanvasView() {
       const rebars = results[item.id]?.rebars;
       if (rebars?.length) box = mergeBox(box, bboxOfRebars(rebars));
     }
+    if (controlPoints.length) {
+      box = mergeBox(
+        box,
+        bboxOfPoints(controlPoints.map((cp) => ({ x: cp.x, y: cp.y }))),
+      );
+    }
     return box;
-  }, [constructionItem, construction, groups, results]);
+  }, [constructionItem, construction, groups, results, controlPoints]);
 
   const fit = useCallback(() => {
     const { w, h } = size;
@@ -145,6 +200,24 @@ export function CanvasView() {
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const dp = dragPointRef.current;
+    if (dp && dp.pointerId === e.pointerId) {
+      const rawX = dp.startX + (e.clientX - dp.startClientX) / view.scale;
+      const rawY = dp.startY - (e.clientY - dp.startClientY) / view.scale;
+      const snap = e.shiftKey ? 10 : dp.step > 0 ? dp.step : 1;
+      const snapVal = (val: number) => Math.round(Math.round(val / snap) * snap * 1000) / 1000;
+      const nextX = snapVal(rawX);
+      const nextY = snapVal(rawY);
+      if (nextX !== dp.lastX || nextY !== dp.lastY) {
+        dp.lastX = nextX;
+        dp.lastY = nextY;
+        updateNodeProps(dp.itemId, dp.nodeId, {
+          x: nextX,
+          y: nextY,
+        });
+      }
+      return;
+    }
     const p = panRef.current;
     if (!p || p.id !== e.pointerId) return;
     setView((v) => ({
@@ -155,6 +228,16 @@ export function CanvasView() {
   };
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragPointRef.current?.pointerId === e.pointerId) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      dragPointRef.current = null;
+      setDraggingKey(null);
+      return;
+    }
     if (panRef.current?.id === e.pointerId) {
       e.currentTarget.releasePointerCapture(e.pointerId);
       panRef.current = null;
@@ -203,7 +286,7 @@ export function CanvasView() {
     <div className="canvas-wrap" ref={wrapRef}>
       <div className="canvas-toolbar">
         <span className="canvas-title">图形视图</span>
-        <span className="canvas-hint">滚轮缩放 · 中键/空白拖拽平移</span>
+        <span className="canvas-hint">滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）</span>
         <span className="canvas-mode">{evaluationMode === 'auto' ? '自动重算' : '手动运行'}</span>
       </div>
 
@@ -308,7 +391,70 @@ export function CanvasView() {
           );
         })}
 
-        {!constructionPath && !groups.some((g) => results[g.id]?.rebars?.length) ? (
+        {controlPoints.map((cp) => {
+          const sp = toScreen({ x: cp.x, y: cp.y }, view);
+          const isDragging = draggingKey === cp.key;
+          const active = cp.selected || isDragging;
+          const r = active ? 6 : 4.5;
+          const coordText = `${cp.label} (${Number(cp.x.toFixed(1))}, ${Number(cp.y.toFixed(1))})`;
+          return (
+            <g
+              key={cp.key}
+              className={`control-point ${active ? 'is-active' : ''} ${isDragging ? 'is-dragging' : ''}`}
+              transform={`translate(${sp.x}, ${sp.y})`}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                if (!cp.selected) selectItem(cp.itemId);
+                svgRef.current?.setPointerCapture(e.pointerId);
+                dragPointRef.current = {
+                  pointerId: e.pointerId,
+                  itemId: cp.itemId,
+                  nodeId: cp.nodeId,
+                  step: cp.step,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  startX: cp.x,
+                  startY: cp.y,
+                  lastX: cp.x,
+                  lastY: cp.y,
+                };
+                setDraggingKey(cp.key);
+              }}
+            >
+              <circle r={14} fill="transparent" />
+              {active ? (
+                <>
+                  <line x1={-11} x2={11} y1={0} y2={0} stroke={cp.color} strokeWidth={1.2} opacity={0.65} />
+                  <line x1={0} x2={0} y1={-11} y2={11} stroke={cp.color} strokeWidth={1.2} opacity={0.65} />
+                </>
+              ) : null}
+              <circle
+                r={r + 3}
+                fill={cp.color}
+                opacity={isDragging ? 0.35 : active ? 0.2 : 0.1}
+              />
+              <circle
+                r={r}
+                fill={isDragging ? '#f8fafc' : '#0b0e12'}
+                stroke={cp.color}
+                strokeWidth={active ? 2.2 : 1.6}
+              />
+              <circle r={active ? 2 : 1.5} fill={cp.color} />
+              <text
+                x={10}
+                y={-9}
+                className="control-point-label"
+                fill={active ? '#f1f5f9' : '#94a3b8'}
+              >
+                {active ? coordText : cp.label}
+              </text>
+              <title>{`${coordText} · 拖拽移动`}</title>
+            </g>
+          );
+        })}
+
+        {!constructionPath && !groups.some((g) => results[g.id]?.rebars?.length) && !controlPoints.length ? (
           <text x={size.w / 2} y={size.h / 2} textAnchor="middle" fill="#64748b" fontSize={14}>
             还没有可显示的几何结果
           </text>

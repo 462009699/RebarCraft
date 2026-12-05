@@ -1,7 +1,7 @@
 import { addEdge, applyEdgeChanges, applyNodeChanges, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react';
 import { create } from 'zustand';
 import { evaluateAll } from './engine';
-import { defaultPropsFor, defaultValuesFor, getNodeDef } from './nodes';
+import { defaultPropsFor, defaultValuesFor, getNodeDef, getNodeInputs } from './nodes';
 import type { GraphEdge, GraphNode, Item, ItemResult } from './model';
 import defaultProject from './defaultProject.json';
 
@@ -52,6 +52,18 @@ export interface AppState {
 
   resetSample: () => void;
   importState: (raw: unknown) => boolean;
+  importRebarGroup: (raw: unknown) => boolean;
+}
+
+export interface RebarGroupExport {
+  version: 1;
+  kind: 'rebar-group';
+  name: string;
+  color?: string;
+  graph: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+  };
 }
 
 const uid = () =>
@@ -134,6 +146,37 @@ export function buildExport() {
   };
 }
 
+export function buildRebarGroupExport(itemId: string): RebarGroupExport | null {
+  const state = useAppStore.getState();
+  const target = state.items.find((i) => i.id === itemId && i.kind === 'rebar');
+  if (!target) return null;
+  const [cleaned] = cleanItems([target]);
+  return {
+    version: 1,
+    kind: 'rebar-group',
+    name: cleaned.name,
+    color: cleaned.color,
+    graph: cleaned.graph,
+  };
+}
+
+export function downloadRebarGroup(itemId: string): boolean {
+  const payload = buildRebarGroupExport(itemId);
+  if (!payload) return false;
+  const safeName = payload.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'rebar-group';
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.rebar.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  useAppStore.getState().setNotice(`已导出钢筋组「${payload.name}」`);
+  return true;
+}
+
 function computeDirty(
   items: Item[],
   editedId: string,
@@ -164,10 +207,20 @@ function computeDirty(
 }
 
 function pruneGraph(graph: { nodes: GraphNode[]; edges: GraphEdge[] }) {
-  const ids = new Set(graph.nodes.map((n) => n.id));
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   return {
     nodes: graph.nodes,
-    edges: graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+    edges: graph.edges.filter((e) => {
+      const src = byId.get(e.source);
+      const dst = byId.get(e.target);
+      if (!src || !dst) return false;
+      const dstDef = getNodeDef(dst.data.kind);
+      if (dstDef && e.targetHandle) {
+        const validInputs = getNodeInputs(dstDef, dst);
+        if (!validInputs.some((p) => p.name === e.targetHandle)) return false;
+      }
+      return true;
+    }),
   };
 }
 
@@ -194,11 +247,32 @@ function newNode(
     props.exposed = true;
   }
 
+  if (kind === 'param.point') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'param.point').length
+      : 0;
+    props.key = `PT${count + 1}_${uid().slice(0, 4)}`;
+    props.label = `控制点 ${count + 1}`;
+    props.x = 0;
+    props.y = 0;
+    props.unit = 'mm';
+    props.step = 1;
+    props.exposed = true;
+  }
+
   if (kind === 'ref.param') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'ref.param').length
+      : 0;
+    props.label = `引用参数 ${count + 1}`;
     const currentIndex = items.findIndex((i) => i.id === itemId);
     const candidates = items.slice(0, Math.max(0, currentIndex));
     for (const item of candidates) {
-      const params = item.graph.nodes.filter((n) => n.data.kind === 'param.number');
+      const params = item.graph.nodes.filter(
+        (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
+      );
       if (params.length) {
         props.targetItemId = item.id;
         props.paramKey = String(params[0].data.props.key ?? '');
@@ -208,6 +282,11 @@ function newNode(
   }
 
   if (kind === 'ref.rebarGroup') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'ref.rebarGroup').length
+      : 0;
+    props.label = `引用钢筋组 ${count + 1}`;
     const currentIndex = items.findIndex((i) => i.id === itemId);
     const candidates = items.slice(0, Math.max(0, currentIndex)).filter((i) => i.kind === 'rebar');
     if (candidates.length) props.targetItemId = candidates[candidates.length - 1].id;
@@ -464,7 +543,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
     importState: (raw) => {
       try {
-        const parsed = raw as { items?: Item[]; evaluationMode?: string };
+        const parsed = raw as { kind?: string; items?: Item[]; evaluationMode?: string };
+        if (parsed && (parsed.kind === 'rebar-group' || parsed.kind === 'rebar')) {
+          return get().importRebarGroup(raw);
+        }
         if (!parsed || !Array.isArray(parsed.items)) throw new Error('文件格式不正确');
         const items = parsed.items;
         if (!items.some((i) => i.kind === 'construction')) throw new Error('缺少构造线');
@@ -491,6 +573,108 @@ export const useAppStore = create<AppState>((set, get) => {
         return true;
       } catch (e) {
         get().setNotice(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+    },
+
+    importRebarGroup: (raw) => {
+      try {
+        const parsed = raw as Partial<RebarGroupExport> & { kind?: string };
+        if (
+          !parsed ||
+          (parsed.kind !== 'rebar-group' && parsed.kind !== 'rebar') ||
+          !parsed.graph ||
+          !Array.isArray(parsed.graph.nodes) ||
+          !Array.isArray(parsed.graph.edges)
+        ) {
+          throw new Error('不是有效的钢筋组模板文件');
+        }
+        const existing = get().items;
+        const rebarCount = existing.filter((i) => i.kind === 'rebar').length;
+        const newId = `g_${uid().slice(0, 8)}`;
+        const baseName = String(parsed.name ?? '').trim() || `钢筋组 ${rebarCount + 1}`;
+        const usedNames = new Set(existing.map((i) => i.name));
+        let uniqueName = baseName;
+        let suffix = 2;
+        while (usedNames.has(uniqueName)) {
+          uniqueName = `${baseName} (${suffix++})`;
+        }
+
+        let unboundRefs = 0;
+        const clonedNodes: GraphNode[] = parsed.graph.nodes.map((n) => {
+          const props = { ...(n.data?.props ?? {}) };
+          const values = { ...(n.data?.values ?? {}) };
+          if (n.data?.kind === 'ref.rebarGroup') {
+            const targetId = String(props.targetItemId ?? '');
+            const validTarget = existing.some((i) => i.id === targetId && i.kind === 'rebar');
+            if (!validTarget) {
+              props.targetItemId = '';
+              unboundRefs++;
+            }
+          } else if (n.data?.kind === 'ref.param') {
+            const targetId = String(props.targetItemId ?? '');
+            const paramKey = String(props.paramKey ?? '');
+            const targetItem = existing.find((i) => i.id === targetId);
+            if (!targetItem) {
+              props.targetItemId = '';
+              props.paramKey = '';
+              unboundRefs++;
+            } else {
+              const hasParam = targetItem.graph.nodes.some(
+                (p) =>
+                  p.data.kind === 'param.number' &&
+                  p.data.props.exposed !== false &&
+                  String(p.data.props.key ?? '') === paramKey,
+              );
+              if (!hasParam) {
+                props.paramKey = '';
+                unboundRefs++;
+              }
+            }
+          }
+          return {
+            id: n.id,
+            type: 'nodeCard',
+            position: { x: Number(n.position?.x ?? 0), y: Number(n.position?.y ?? 0) },
+            data: {
+              kind: n.data.kind,
+              props,
+              values,
+              itemId: newId,
+            },
+          };
+        });
+        const clonedEdges: GraphEdge[] = parsed.graph.edges.map((e) => ({
+          id: e.id,
+          source: e.source,
+          sourceHandle: e.sourceHandle,
+          target: e.target,
+          targetHandle: e.targetHandle,
+        }));
+
+        const newItem: Item = {
+          id: newId,
+          kind: 'rebar',
+          name: uniqueName,
+          color: parsed.color ?? REBAR_COLORS[rebarCount % REBAR_COLORS.length],
+          visible: true,
+          graph: pruneGraph({ nodes: clonedNodes, edges: clonedEdges }),
+        };
+        const next = [...existing, newItem];
+        commit(next, newId);
+        set({
+          selectedItemId: newId,
+          selectedNodeId: null,
+          view: 'canvas',
+        });
+        get().setNotice(
+          unboundRefs > 0
+            ? `已导入钢筋组「${uniqueName}」，有 ${unboundRefs} 处引用需在右侧属性栏重新选择`
+            : `已导入钢筋组「${uniqueName}」`,
+        );
+        return true;
+      } catch (e) {
+        get().setNotice(`导入钢筋组失败：${e instanceof Error ? e.message : String(e)}`);
         return false;
       }
     },

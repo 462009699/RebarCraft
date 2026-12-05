@@ -9,7 +9,7 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import type { GraphNode, Item, NodeCategory } from '../model';
-import { canConnect, getNodeDef, nodesForItem } from '../nodes';
+import { canConnect, getNodeDef, getNodeInputs, nodesForItem } from '../nodes';
 import { useAppStore } from '../store';
 import { NodeCard } from './NodeCard';
 
@@ -85,7 +85,9 @@ export function GraphEditor({ item }: { item: Item }) {
     const targetDef = getNodeDef(targetNode.data.kind);
     if (!sourceDef || !targetDef) return false;
     const sourcePort = sourceDef.outputs.find((p) => p.name === connection.sourceHandle);
-    const targetPort = targetDef.inputs.find((p) => p.name === connection.targetHandle);
+    const targetPort = getNodeInputs(targetDef, targetNode).find(
+      (p) => p.name === connection.targetHandle,
+    );
     if (!sourcePort || !targetPort) return false;
     if (!canConnect(sourcePort.type, targetPort.type)) return false;
     if (

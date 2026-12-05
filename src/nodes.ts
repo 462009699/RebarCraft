@@ -1,23 +1,28 @@
 import {
   NodeError,
   type Chain,
+  type ClearanceTarget,
   type Construction,
   type Curve,
   type EvalContext,
+  type Geometry,
   type GraphNode,
   type Loop,
   type NodeDef,
+  type PortDef,
+  type RayClearanceMode,
+  type RayTangentSide,
   type Rebar,
   type Vec2,
   type ValueType,
 } from './model';
+import { evaluateMathExpression } from './expr';
 import {
   arcCount,
   arcFrom3Points,
   chainLength,
   curveLength,
   dist,
-  flattenGeometry,
   intersectGeometries,
   isChainContinuous,
   isLoopClosed,
@@ -28,7 +33,7 @@ import {
   orderCurves,
   parseNum,
   parsePoint,
-  rayFirstHit,
+  rayProjectTargets,
   rectLoop,
   translateChain,
 } from './geometry';
@@ -78,6 +83,23 @@ const paramValue = (node: GraphNode): number => {
 const allParamNodes = (nodes: GraphNode[]) =>
   nodes.filter((n) => n.data.kind === 'param.number');
 
+const EXPR_VAR_NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] as const;
+
+export function exprInputCount(node?: GraphNode): number {
+  const raw = Number(node?.data?.props?.inputCount ?? 2);
+  if (!Number.isFinite(raw)) return 2;
+  return Math.max(1, Math.min(EXPR_VAR_NAMES.length, Math.floor(raw)));
+}
+
+function buildExprInputs(count: number): PortDef[] {
+  return EXPR_VAR_NAMES.slice(0, count).map((name) => ({
+    name,
+    label: name,
+    type: 'number',
+    default: 0,
+  }));
+}
+
 const NODE_LIST: NodeDef[] = [
   {
     kind: 'param.number',
@@ -96,6 +118,28 @@ const NODE_LIST: NodeDef[] = [
       exposed: true,
     },
     evaluate: (_inputs, node) => ({ value: paramValue(node) }),
+  },
+  {
+    kind: 'param.point',
+    label: '控制点参数',
+    category: '输入',
+    inputs: [],
+    outputs: [{ name: 'point', label: '点', type: 'point' }],
+    defaultProps: {
+      key: '',
+      label: '控制点',
+      x: 0,
+      y: 0,
+      unit: 'mm',
+      step: 1,
+      exposed: true,
+    },
+    evaluate: (_inputs, node) => ({
+      point: {
+        x: parseNum(node.data.props.x, '控制点 X'),
+        y: parseNum(node.data.props.y, '控制点 Y'),
+      },
+    }),
   },
   {
     kind: 'math.arith',
@@ -120,6 +164,27 @@ const NODE_LIST: NodeDef[] = [
         result = a / b;
       } else throw new Error(`未知运算：${op}`);
       return { result };
+    },
+  },
+  {
+    kind: 'math.expr',
+    label: '表达式运算',
+    category: '输入',
+    inputs: buildExprInputs(2),
+    getInputs: (node) => buildExprInputs(exprInputCount(node)),
+    outputs: [{ name: 'result', label: '结果', type: 'number' }],
+    defaultProps: {
+      expression: 'a + b',
+      inputCount: 2,
+    },
+    evaluate: (inputs, node) => {
+      const count = exprInputCount(node);
+      const vars: Record<string, number> = {};
+      for (const name of EXPR_VAR_NAMES.slice(0, count)) {
+        vars[name] = numberInput(inputs, name, `变量 ${name}`);
+      }
+      const expression = String(node.data.props?.expression ?? '');
+      return { result: evaluateMathExpression(expression, vars) };
     },
   },
   {
@@ -216,6 +281,56 @@ const NODE_LIST: NodeDef[] = [
       const p = pointInput(inputs, 'point', '点');
       const v = vectorInput(inputs, 'vector', '向量');
       return { point: { x: p.x + v.x, y: p.y + v.y } };
+    },
+  },
+  {
+    kind: 'point.offsetAlong',
+    label: '点沿方向偏移',
+    category: '几何',
+    inputs: [
+      { name: 'point', label: '点', type: 'point' },
+      { name: 'direction', label: '方向', type: 'vector' },
+      { name: 'distance', label: '距离', type: 'number', default: 100 },
+    ],
+    outputs: [{ name: 'point', label: '新点', type: 'point' }],
+    evaluate: (inputs) => {
+      const p = pointInput(inputs, 'point', '点');
+      const v = vectorInput(inputs, 'direction', '方向');
+      const d = numberInput(inputs, 'distance', '距离');
+      if (Math.abs(d) < 1e-9) return { point: { x: p.x, y: p.y } };
+      const l = Math.hypot(v.x, v.y);
+      if (l < 1e-9) throw new Error('方向向量长度为零，无法偏移');
+      const k = d / l;
+      return { point: { x: p.x + v.x * k, y: p.y + v.y * k } };
+    },
+  },
+  {
+    kind: 'point.distance',
+    label: '两点距离',
+    category: '几何',
+    inputs: [
+      { name: 'a', label: '点 A', type: 'point' },
+      { name: 'b', label: '点 B', type: 'point' },
+    ],
+    outputs: [{ name: 'distance', label: '距离', type: 'number' }],
+    evaluate: (inputs) => {
+      const a = pointInput(inputs, 'a', '点 A');
+      const b = pointInput(inputs, 'b', '点 B');
+      return { distance: dist(a, b) };
+    },
+  },
+  {
+    kind: 'point.splitXY',
+    label: '取点 X/Y',
+    category: '几何',
+    inputs: [{ name: 'point', label: '点', type: 'point' }],
+    outputs: [
+      { name: 'x', label: 'X', type: 'number' },
+      { name: 'y', label: 'Y', type: 'number' },
+    ],
+    evaluate: (inputs) => {
+      const p = pointInput(inputs, 'point', '点');
+      return { x: p.x, y: p.y };
     },
   },
   {
@@ -390,7 +505,7 @@ const NODE_LIST: NodeDef[] = [
     category: '引用',
     inputs: [],
     outputs: [{ name: 'value', label: '数值', type: 'number' }],
-    defaultProps: { targetItemId: '', paramKey: '' },
+    defaultProps: { label: '', targetItemId: '', paramKey: '' },
     evaluate: (_inputs, node, ctx) => {
       const targetId = String(node.data.props.targetItemId ?? '');
       const paramKey = String(node.data.props.paramKey ?? '');
@@ -414,7 +529,7 @@ const NODE_LIST: NodeDef[] = [
     category: '引用',
     inputs: [],
     outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
-    defaultProps: { targetItemId: '' },
+    defaultProps: { label: '', targetItemId: '' },
     evaluate: (_inputs, node, ctx) => {
       const targetId = String(node.data.props.targetItemId ?? '');
       const targetIndex = ctx.items.findIndex((i) => i.id === targetId);
@@ -453,25 +568,67 @@ const NODE_LIST: NodeDef[] = [
     },
   },
   {
+    kind: 'geom.clearanceTarget',
+    label: '净距目标',
+    category: '几何',
+    inputs: [
+      { name: 'geometry', label: '几何体', type: 'geometry' },
+      { name: 'clearance', label: '净距', type: 'number', default: 0 },
+      { name: 'includeRebarRadius', label: '含钢筋半径', type: 'boolean', default: false },
+    ],
+    outputs: [{ name: 'geometry', label: '几何体', type: 'geometry' }],
+    evaluate: (inputs) => {
+      const geometry = inputs.geometry as Geometry | undefined;
+      if (!geometry) throw new Error('缺少几何体输入');
+      const clearance = numberInput(inputs, 'clearance', '净距');
+      if (clearance < -1e-9) throw new Error('净距不能为负数');
+      const includeRebarRadius = Boolean(inputs.includeRebarRadius);
+      const target: ClearanceTarget = {
+        kind: 'clearanceTarget',
+        geometry,
+        clearance: Math.max(0, clearance),
+        includeRebarRadius,
+      };
+      return { geometry: target };
+    },
+  },
+  {
     kind: 'geom.rayFirstHit',
     label: '沿向量投影',
     category: '几何',
     inputs: [
       { name: 'point', label: '起点', type: 'point' },
       { name: 'vector', label: '方向', type: 'vector' },
-      { name: 'geometry', label: '几何体', type: 'geometry' },
+      { name: 'geometry', label: '几何体', type: 'geometry', variadic: true },
+      { name: 'clearance', label: '退距', type: 'number', default: 0 },
     ],
-    outputs: [{ name: 'point', label: '首个交点', type: 'point' }],
-    evaluate: (inputs) => {
+    outputs: [
+      { name: 'point', label: '投影点', type: 'point' },
+      { name: 'tangent', label: '切向', type: 'vector' },
+      { name: 'normal', label: '法向', type: 'vector' },
+    ],
+    defaultProps: {
+      clearanceMode: 'normal',
+      tangentSide: 'right',
+    },
+    evaluate: (inputs, node) => {
       const origin = pointInput(inputs, 'point', '起点');
       const direction = vectorInput(inputs, 'vector', '方向');
-      const target = inputs.geometry as any;
-      if (!target) throw new Error('缺少几何体输入');
-      const curves = flattenGeometry(target);
-      if (!curves.length) throw new Error('几何体没有可求交的曲线');
-      const hit = rayFirstHit(origin, direction, curves);
-      if (!hit) throw new Error('沿该方向没有与几何体相交');
-      return { point: hit.point };
+      const targets = asList(inputs.geometry as Geometry | Geometry[] | undefined);
+      if (!targets.length) throw new Error('缺少几何体输入');
+      const clearance = numberInput(inputs, 'clearance', '退距');
+      const clearanceMode = (node.data.props?.clearanceMode ?? 'normal') as RayClearanceMode;
+      const tangentSide = (node.data.props?.tangentSide ?? 'right') as RayTangentSide;
+      const hit = rayProjectTargets(origin, direction, targets, {
+        clearance,
+        clearanceMode,
+        tangentSide,
+      });
+      return {
+        point: hit.point,
+        tangent: hit.tangent,
+        normal: hit.normal,
+      };
     },
   },
   {
@@ -670,6 +827,10 @@ export const NODE_DEFS: Record<string, NodeDef> = Object.fromEntries(
 
 export function getNodeDef(kind: string): NodeDef | undefined {
   return NODE_DEFS[kind];
+}
+
+export function getNodeInputs(def: NodeDef, node?: GraphNode): PortDef[] {
+  return def.getInputs && node ? def.getInputs(node) : def.inputs;
 }
 
 export function canConnect(sourceType: ValueType, targetType: ValueType): boolean {

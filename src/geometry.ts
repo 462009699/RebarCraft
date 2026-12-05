@@ -2,11 +2,14 @@ import {
   CLOSE_TOL,
   type ArcCurve,
   type Chain,
+  type ClearanceTarget,
   type Construction,
   type Curve,
   type Geometry,
   type LineCurve,
   type Loop,
+  type RayClearanceMode,
+  type RayTangentSide,
   type Rebar,
   type Vec2,
 } from './model';
@@ -436,9 +439,16 @@ function intersectCurvesExtended(a: Curve, b: Curve): Vec2[] {
   return arcArcCircleIntersections(a as ArcCurve, b as ArcCurve);
 }
 
-export function flattenGeometry(g: Geometry | undefined | null): Curve[] {
+export function isClearanceTarget(g: unknown): g is ClearanceTarget {
+  return Boolean(
+    g && typeof g === 'object' && (g as ClearanceTarget).kind === 'clearanceTarget',
+  );
+}
+
+export function flattenGeometry(g: Geometry | Geometry[] | undefined | null): Curve[] {
   if (!g) return [];
-  if (Array.isArray(g)) return g.flatMap((r) => r.chain.curves);
+  if (Array.isArray(g)) return g.flatMap((item) => flattenGeometry(item));
+  if (isClearanceTarget(g)) return flattenGeometry(g.geometry);
   if ((g as Curve).kind === 'line' || (g as Curve).kind === 'arc') {
     return [g as Curve];
   }
@@ -456,6 +466,415 @@ export function intersectGeometries(a: Geometry, b: Geometry): Vec2[] {
     for (const y of cb) out.push(...intersectCurves(x, y));
   }
   return dedupePoints(out);
+}
+
+export interface RayProjectionOptions {
+  clearance?: number;
+  clearanceMode?: RayClearanceMode;
+  tangentSide?: RayTangentSide;
+}
+
+export interface RayProjectionResult {
+  point: Vec2;
+  tangent: Vec2;
+  normal: Vec2;
+  distance: number;
+}
+
+interface CurveGroup {
+  curves: Curve[];
+  closed: boolean;
+  clearance: number;
+}
+
+interface RayHitCandidate {
+  point: Vec2;
+  normal: Vec2;
+  tEff: number;
+}
+
+function collectCurveGroups(
+  input: Geometry | Geometry[],
+  inheritedClearance: number,
+  inheritedIncludeRebarRadius: boolean,
+): CurveGroup[] {
+  if (Array.isArray(input)) {
+    return input.flatMap((item) =>
+      collectCurveGroups(item, inheritedClearance, inheritedIncludeRebarRadius),
+    );
+  }
+  if (isClearanceTarget(input)) {
+    return collectCurveGroups(
+      input.geometry,
+      inheritedClearance + input.clearance,
+      inheritedIncludeRebarRadius || input.includeRebarRadius,
+    );
+  }
+  if ((input as Curve).kind === 'line' || (input as Curve).kind === 'arc') {
+    return [{ curves: [input as Curve], closed: false, clearance: inheritedClearance }];
+  }
+  if ((input as Construction).outer) {
+    return [
+      {
+        curves: (input as Construction).outer.curves,
+        closed: true,
+        clearance: inheritedClearance,
+      },
+    ];
+  }
+  if ((input as Rebar).chain) {
+    const r = input as Rebar;
+    const radiusAdd = inheritedIncludeRebarRadius ? r.diameter / 2 : 0;
+    return [
+      {
+        curves: r.chain.curves,
+        closed: r.chain.closed,
+        clearance: inheritedClearance + radiusAdd,
+      },
+    ];
+  }
+  if ((input as Chain).curves) {
+    const c = input as Chain | Loop;
+    const closed = 'closed' in c ? Boolean(c.closed) : true;
+    return [{ curves: c.curves, closed, clearance: inheritedClearance }];
+  }
+  return [];
+}
+
+function pointOnArcAngle(p: Vec2, a: ArcCurve, tol = 1e-4): boolean {
+  const sweepAbs = Math.abs(a.sweep);
+  if (sweepAbs >= TAU - 1e-8) return true;
+  const ang = Math.atan2(p.y - a.center.y, p.x - a.center.x);
+  const rel = a.sweep >= 0 ? normAngle(ang - a.start) : normAngle(a.start - ang);
+  return rel <= sweepAbs + tol;
+}
+
+function curveFacingNormal(curve: Curve, hit: Vec2, unitRay: Vec2): Vec2 | null {
+  if (curve.kind === 'line') {
+    const dir = sub(curve.p1, curve.p0);
+    const l = len(dir);
+    if (l < 1e-9) return null;
+    const n0 = { x: -dir.y / l, y: dir.x / l };
+    const dot = -(n0.x * unitRay.x + n0.y * unitRay.y);
+    if (Math.abs(dot) < 1e-7) return n0;
+    return dot > 0 ? n0 : { x: -n0.x, y: -n0.y };
+  }
+  const radial = sub(hit, curve.center);
+  const rl = len(radial);
+  if (rl < 1e-9) return null;
+  const r = { x: radial.x / rl, y: radial.y / rl };
+  const dot = -(r.x * unitRay.x + r.y * unitRay.y);
+  if (Math.abs(dot) < 1e-7) return r;
+  return dot > 0 ? r : { x: -r.x, y: -r.y };
+}
+
+function ccwInwardNormal(curve: Curve, hit: Vec2): Vec2 | null {
+  if (curve.kind === 'line') {
+    const dir = sub(curve.p1, curve.p0);
+    const l = len(dir);
+    if (l < 1e-9) return null;
+    return { x: -dir.y / l, y: dir.x / l };
+  }
+  const radial = sub(curve.center, hit);
+  const rl = len(radial);
+  if (rl < 1e-9) return null;
+  const inward = { x: radial.x / rl, y: radial.y / rl };
+  return curve.sweep >= 0 ? inward : { x: -inward.x, y: -inward.y };
+}
+
+function tangentFromNormal(normal: Vec2, unitRay: Vec2, side: RayTangentSide): Vec2 {
+  const right = { x: -normal.y, y: normal.x };
+  if (side === 'right') return right;
+  if (side === 'left') return { x: normal.y, y: -normal.x };
+  const dot = right.x * unitRay.x + right.y * unitRay.y;
+  if (dot < -1e-7) return { x: -right.x, y: -right.y };
+  return right;
+}
+
+function rawCurveHits(
+  origin: Vec2,
+  unit: Vec2,
+  ray: LineCurve,
+  curve: Curve,
+): Array<{ point: Vec2; t: number; normal: Vec2 }> {
+  const hits: Array<{ point: Vec2; t: number; normal: Vec2 }> = [];
+  for (const hit of intersectCurvesExtended(ray, curve)) {
+    if (!pointOnCurve(hit, curve, 1e-4)) continue;
+    const t = (hit.x - origin.x) * unit.x + (hit.y - origin.y) * unit.y;
+    if (t <= 1e-6) continue;
+    const normal = curveFacingNormal(curve, hit, unit);
+    if (!normal) continue;
+    hits.push({ point: hit, t, normal });
+  }
+  return hits;
+}
+
+function projectOntoGroupNormalClearance(
+  origin: Vec2,
+  unit: Vec2,
+  ray: LineCurve,
+  group: CurveGroup,
+): RayHitCandidate[] {
+  const c = group.clearance;
+  const out: RayHitCandidate[] = [];
+
+  // 闭合轮廓且起点在其内部时，优先复用轮廓内偏移以精确处理所有拐角和圆弧
+  if (group.closed && group.curves.length >= 1) {
+    const loop: Loop = { curves: group.curves };
+    if (pointInLoop(origin, loop, 1e-3)) {
+      try {
+        const normOrig = normalizeLoop(loop);
+        const offLoop = offsetLoop(normOrig, c);
+        for (let i = 0; i < offLoop.curves.length; i++) {
+          const oc = offLoop.curves[i];
+          const origCurve = normOrig.curves[i];
+          for (const hit of intersectCurvesExtended(ray, oc)) {
+            if (!pointOnCurve(hit, oc, 1e-4)) continue;
+            const nIn = ccwInwardNormal(oc, hit);
+            if (!nIn) continue;
+            const cosTheta = -(nIn.x * unit.x + nIn.y * unit.y);
+            if (cosTheta <= 1e-6) continue;
+            const tOff = (hit.x - origin.x) * unit.x + (hit.y - origin.y) * unit.y;
+            if (tOff >= -1e-4) {
+              const t = Math.max(0, tOff);
+              out.push({
+                point: add(origin, mul(unit, t)),
+                normal: nIn,
+                tEff: t,
+              });
+            } else if (origCurve && rawCurveHits(origin, unit, ray, origCurve).length > 0) {
+              out.push({
+                point: hit,
+                normal: nIn,
+                tEff: tOff,
+              });
+            }
+          }
+        }
+        // 即使起点极贴近内壁以致未命中偏移环，也补充检查原始边是否已在退距之内
+        if (!out.length) {
+          for (const origCurve of normOrig.curves) {
+            for (const h of rawCurveHits(origin, unit, ray, origCurve)) {
+              const cosTheta = -(h.normal.x * unit.x + h.normal.y * unit.y);
+              if (cosTheta <= 1e-6) continue;
+              const tEff = h.t - c / cosTheta;
+              out.push({
+                point: add(origin, mul(unit, Math.max(0, tEff))),
+                normal: h.normal,
+                tEff,
+              });
+            }
+          }
+        }
+        return out;
+      } catch {
+        // 偏移失败（如含顺时针圆弧或退距过大）时退回逐边偏移求交
+      }
+    }
+  }
+
+  interface OffsetLineEntry {
+    orig: LineCurve;
+    offset: LineCurve;
+    normal: Vec2;
+    side: 1 | -1;
+    dir: Vec2;
+  }
+
+  const lineEntries: Array<OffsetLineEntry | null> = group.curves.map((curve) => {
+    if (curve.kind !== 'line') return null;
+    const d = sub(curve.p1, curve.p0);
+    const l = len(d);
+    if (l < 1e-9) return null;
+    const dir = { x: d.x / l, y: d.y / l };
+    const n0 = { x: -dir.y, y: dir.x };
+    const dot = -(n0.x * unit.x + n0.y * unit.y);
+    if (Math.abs(dot) < 1e-6) return null;
+    const side: 1 | -1 = dot > 0 ? 1 : -1;
+    const normal = { x: n0.x * side, y: n0.y * side };
+    const offset: LineCurve = {
+      kind: 'line',
+      p0: add(curve.p0, mul(normal, c)),
+      p1: add(curve.p1, mul(normal, c)),
+    };
+    return { orig: curve, offset, normal, side, dir };
+  });
+
+  // 对连续直线段的同侧偏移线做角点修剪（凹角防侵入，钝凸角无缝衔接）
+  const n = group.curves.length;
+  const pairCount = group.closed ? n : n - 1;
+  for (let i = 0; i < pairCount; i++) {
+    const next = (i + 1) % n;
+    const a = lineEntries[i];
+    const b = lineEntries[next];
+    if (!a || !b || a.side !== b.side) continue;
+    if (dist(a.orig.p1, b.orig.p0) > 0.05) continue;
+    const miter = lineLineIntersection(a.offset.p0, a.offset.p1, b.offset.p0, b.offset.p1);
+    if (!miter) continue;
+    const corner = a.orig.p1;
+    const miterDist = dist(miter, corner);
+    const turn = cross(a.dir, b.dir) * a.side;
+    const isConcave = turn > 1e-7 && miterDist <= Math.max(c * 8, c + 1);
+    const isMildConvex = turn < -1e-7 && miterDist <= c * 2.5;
+    if (isConcave || isMildConvex) {
+      const aLen = (miter.x - a.offset.p0.x) * a.dir.x + (miter.y - a.offset.p0.y) * a.dir.y;
+      const bLen = (b.offset.p1.x - miter.x) * b.dir.x + (b.offset.p1.y - miter.y) * b.dir.y;
+      if (aLen > 1e-6 && bLen > 1e-6) {
+        a.offset = { kind: 'line', p0: a.offset.p0, p1: miter };
+        b.offset = { kind: 'line', p0: miter, p1: b.offset.p1 };
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const curve = group.curves[i];
+    if (curve.kind === 'line') {
+      const entry = lineEntries[i];
+      if (!entry) continue;
+      const pOff = lineLineIntersection(ray.p0, ray.p1, entry.offset.p0, entry.offset.p1);
+      if (!pOff) continue;
+      const tOff = (pOff.x - origin.x) * unit.x + (pOff.y - origin.y) * unit.y;
+      const pRaw = lineLineIntersection(ray.p0, ray.p1, entry.orig.p0, entry.orig.p1);
+      const tRaw = pRaw ? (pRaw.x - origin.x) * unit.x + (pRaw.y - origin.y) * unit.y : -Infinity;
+      const onOffset = pointOnCurve(pOff, entry.offset, 1e-4);
+      const onOrigForward = Boolean(
+        pRaw && tRaw > 1e-6 && pointOnCurve(pRaw, entry.orig, 1e-4),
+      );
+      if ((onOffset && (tOff >= -1e-4 || onOrigForward)) || onOrigForward) {
+        const clamped = tOff >= -1e-4 ? Math.max(0, tOff) : tOff;
+        out.push({
+          point: clamped >= 0 ? add(origin, mul(unit, clamped)) : pOff,
+          normal: entry.normal,
+          tEff: clamped,
+        });
+      }
+      continue;
+    }
+
+    // 圆弧段：直接与同心偏移圆弧 (R + c) 与 (R - c) 求交
+    const rawHits = rawCurveHits(origin, unit, ray, curve);
+    const offsetRadii: Array<{ r: number; outward: boolean }> = [
+      { r: curve.radius + c, outward: true },
+    ];
+    if (curve.radius - c > 1e-6) {
+      offsetRadii.push({ r: curve.radius - c, outward: false });
+    } else {
+      for (const h of rawHits) {
+        const radial = sub(h.point, curve.center);
+        if (radial.x * unit.x + radial.y * unit.y > 1e-6) {
+          out.push({ point: origin, normal: h.normal, tEff: h.t - c });
+        }
+      }
+    }
+    for (const { r, outward } of offsetRadii) {
+      const offArc: ArcCurve = { ...curve, radius: r };
+      for (const hit of lineCircleIntersections(ray, offArc)) {
+        if (!pointOnArcAngle(hit, curve, 1e-4)) continue;
+        const radial = sub(hit, curve.center);
+        const rl = len(radial);
+        if (rl < 1e-9) continue;
+        const normal = outward
+          ? { x: radial.x / rl, y: radial.y / rl }
+          : { x: -radial.x / rl, y: -radial.y / rl };
+        const cosTheta = -(normal.x * unit.x + normal.y * unit.y);
+        if (cosTheta <= 1e-6) continue;
+        const tOff = (hit.x - origin.x) * unit.x + (hit.y - origin.y) * unit.y;
+        if (tOff >= -1e-4) {
+          const t = Math.max(0, tOff);
+          out.push({
+            point: add(origin, mul(unit, t)),
+            normal,
+            tEff: t,
+          });
+        } else if (rawHits.length > 0) {
+          out.push({
+            point: hit,
+            normal,
+            tEff: tOff,
+          });
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * 从点沿向量方向向一个或多个几何体（含净距目标）投影，返回按退距后距离最近的首个命中点及交点切向/法向。
+ */
+export function rayProjectTargets(
+  origin: Vec2,
+  direction: Vec2,
+  targets: Geometry | Geometry[],
+  options: RayProjectionOptions = {},
+): RayProjectionResult {
+  const length = len(direction);
+  if (length < 1e-9) throw new Error('方向向量长度为零，无法求交');
+  const globalClearance = options.clearance ?? 0;
+  if (globalClearance < -1e-9) throw new Error('退距不能为负数');
+  const clearanceMode: RayClearanceMode = options.clearanceMode ?? 'normal';
+  const tangentSide: RayTangentSide = options.tangentSide ?? 'right';
+
+  const groups = collectCurveGroups(targets, Math.max(0, globalClearance), false).filter(
+    (g) => g.curves.length > 0,
+  );
+  if (!groups.length) throw new Error('几何体没有可求交的曲线');
+  for (const g of groups) {
+    if (g.clearance < -1e-9) throw new Error('目标净距不能为负数');
+  }
+
+  const unit = { x: direction.x / length, y: direction.y / length };
+  const ray: LineCurve = {
+    kind: 'line',
+    p0: origin,
+    p1: { x: origin.x + unit.x, y: origin.y + unit.y },
+  };
+
+  let best: RayHitCandidate | null = null;
+  const consider = (cand: RayHitCandidate) => {
+    if (!best || cand.tEff < best.tEff) best = cand;
+  };
+
+  for (const group of groups) {
+    const c = Math.max(0, group.clearance);
+    if (c <= 1e-9) {
+      for (const curve of group.curves) {
+        for (const h of rawCurveHits(origin, unit, ray, curve)) {
+          consider({ point: h.point, normal: h.normal, tEff: h.t });
+        }
+      }
+    } else if (clearanceMode === 'alongRay') {
+      for (const curve of group.curves) {
+        for (const h of rawCurveHits(origin, unit, ray, curve)) {
+          const tEff = h.t - c;
+          const clamped = tEff >= -1e-4 ? Math.max(0, tEff) : tEff;
+          consider({
+            point: add(origin, mul(unit, clamped)),
+            normal: h.normal,
+            tEff: clamped,
+          });
+        }
+      }
+    } else {
+      for (const cand of projectOntoGroupNormalClearance(origin, unit, ray, group)) {
+        consider(cand);
+      }
+    }
+  }
+
+  if (!best) throw new Error('沿该方向没有与几何体相交');
+  const winner = best as RayHitCandidate;
+  if (winner.tEff < -1e-4) {
+    throw new Error('起点距目标几何体小于退距，无法退让');
+  }
+  const distance = Math.max(0, winner.tEff);
+  return {
+    point: add(origin, mul(unit, distance)),
+    normal: winner.normal,
+    tangent: tangentFromNormal(winner.normal, unit, tangentSide),
+    distance,
+  };
 }
 
 /**

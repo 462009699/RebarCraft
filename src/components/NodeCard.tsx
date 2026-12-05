@@ -1,15 +1,25 @@
-import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
-import { getNodeDef } from '../nodes';
+import { useEffect } from 'react';
+import { Handle, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
 import type { GraphNode, PortDef } from '../model';
 import { useAppStore } from '../store';
 
 export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
   const def = getNodeDef(data.kind);
+  const updateNodeInternals = useUpdateNodeInternals();
   const updateNodeValues = useAppStore((s) => s.updateNodeValues);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
   const items = useAppStore((s) => s.items);
   const result = useAppStore((s) => s.results[data.itemId]);
   const edges = useStore((s) => s.edges);
+
+  const nodeProxy = { id, position: { x: 0, y: 0 }, data } as GraphNode;
+  const inputPorts = def ? getNodeInputs(def, nodeProxy) : [];
+  const inputPortKey = inputPorts.map((p) => p.name).join(',');
+
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, inputPortKey, updateNodeInternals]);
 
   if (!def) {
     return (
@@ -78,7 +88,7 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
       </div>
 
       <div className="node-rows">
-        {def.inputs.map((port) => (
+        {inputPorts.map((port) => (
           <div className="node-row input" key={port.name}>
             <Handle
               type="target"
@@ -119,6 +129,37 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
         </div>
       ) : null}
 
+      {data.kind === 'param.point' ? (
+        <div className="node-extra node-extra-stack">
+          <div className="node-extra-row">
+            <span className="node-extra-name">{String(data.props.label ?? '控制点')}</span>
+            <span className="node-unit">{String(data.props.unit ?? 'mm')}</span>
+          </div>
+          <div className="node-extra-row">
+            <span className="node-extra-label">X</span>
+            <input
+              className="nodrag node-number"
+              type="number"
+              value={Number(data.props.x ?? 0)}
+              onChange={(e) =>
+                updateNodeProps(data.itemId, id, { x: Number(e.target.value) })
+              }
+              onClick={(e) => e.stopPropagation()}
+            />
+            <span className="node-extra-label">Y</span>
+            <input
+              className="nodrag node-number"
+              type="number"
+              value={Number(data.props.y ?? 0)}
+              onChange={(e) =>
+                updateNodeProps(data.itemId, id, { y: Number(e.target.value) })
+              }
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {data.kind === 'math.arith' ? (
         <div className="node-extra">
           <select
@@ -137,15 +178,102 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
         </div>
       ) : null}
 
+      {data.kind === 'math.expr' ? (
+        <div className="node-extra node-extra-stack">
+          <input
+            className="nodrag node-expr-input"
+            type="text"
+            placeholder="例如：(a + b) / 2"
+            value={String(data.props.expression ?? '')}
+            onChange={(e) =>
+              updateNodeProps(data.itemId, id, { expression: e.target.value })
+            }
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div className="node-extra-row">
+            <span className="node-extra-label">变量数（1~9）</span>
+            <div className="node-stepper">
+              <button
+                type="button"
+                className="nodrag stepper-btn"
+                disabled={exprInputCount(nodeProxy) <= 1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateNodeProps(data.itemId, id, {
+                    inputCount: Math.max(1, exprInputCount(nodeProxy) - 1),
+                  });
+                }}
+              >
+                -
+              </button>
+              <span className="stepper-count">{exprInputCount(nodeProxy)}</span>
+              <button
+                type="button"
+                className="nodrag stepper-btn"
+                disabled={exprInputCount(nodeProxy) >= 9}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateNodeProps(data.itemId, id, {
+                    inputCount: Math.min(9, exprInputCount(nodeProxy) + 1),
+                  });
+                }}
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {data.kind === 'ref.param' ? (
         <div className="node-extra node-ref">
+          {String(data.props.label ?? '').trim() ? (
+            <span className="node-ref-alias">{String(data.props.label)} · </span>
+          ) : null}
           {targetItem ? `${targetItem.name} / ${String(targetParam?.data.props.label ?? data.props.paramKey)}` : '未选择引用对象'}
         </div>
       ) : null}
 
       {data.kind === 'ref.rebarGroup' ? (
         <div className="node-extra node-ref">
+          {String(data.props.label ?? '').trim() ? (
+            <span className="node-ref-alias">{String(data.props.label)} · </span>
+          ) : null}
           {targetItem ? targetItem.name : '未选择钢筋组'}
+        </div>
+      ) : null}
+
+      {data.kind === 'geom.rayFirstHit' ? (
+        <div className="node-extra node-extra-stack">
+          <div className="node-extra-row">
+            <span className="node-extra-label">退距</span>
+            <select
+              className="nodrag node-select"
+              value={String(data.props.clearanceMode ?? 'normal')}
+              onChange={(e) =>
+                updateNodeProps(data.itemId, id, { clearanceMode: e.target.value })
+              }
+              onClick={(e) => e.stopPropagation()}
+            >
+              <option value="normal">垂直净距</option>
+              <option value="alongRay">沿射线回退</option>
+            </select>
+          </div>
+          <div className="node-extra-row">
+            <span className="node-extra-label">切向</span>
+            <select
+              className="nodrag node-select"
+              value={String(data.props.tangentSide ?? 'right')}
+              onChange={(e) =>
+                updateNodeProps(data.itemId, id, { tangentSide: e.target.value })
+              }
+              onClick={(e) => e.stopPropagation()}
+            >
+              <option value="right">右转</option>
+              <option value="left">左转</option>
+              <option value="alongRay">顺射线滑移</option>
+            </select>
+          </div>
         </div>
       ) : null}
     </div>

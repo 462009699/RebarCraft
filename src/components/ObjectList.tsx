@@ -1,4 +1,5 @@
-import { useAppStore } from '../store';
+import { useRef } from 'react';
+import { downloadRebarGroup, useAppStore } from '../store';
 import type { Item } from '../model';
 
 export function ObjectList() {
@@ -9,8 +10,11 @@ export function ObjectList() {
   const selectItem = useAppStore((s) => s.selectItem);
   const openGraph = useAppStore((s) => s.openGraph);
   const addRebarGroup = useAppStore((s) => s.addRebarGroup);
+  const importRebarGroup = useAppStore((s) => s.importRebarGroup);
+  const setNotice = useAppStore((s) => s.setNotice);
   const deleteItem = useAppStore((s) => s.deleteItem);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const construction = items.find((i) => i.kind === 'construction');
   const groups = items.filter((i) => i.kind === 'rebar');
@@ -68,16 +72,28 @@ export function ObjectList() {
           {item.visible ? '◉' : '○'}
         </button>
         {item.kind === 'rebar' ? (
-          <button
-            className="icon-button danger"
-            title="删除钢筋组"
-            onClick={(e) => {
-              e.stopPropagation();
-              deleteItem(item.id);
-            }}
-          >
-            ×
-          </button>
+          <>
+            <button
+              className="icon-button"
+              title="保存钢筋组模板"
+              onClick={(e) => {
+                e.stopPropagation();
+                downloadRebarGroup(item.id);
+              }}
+            >
+              ↓
+            </button>
+            <button
+              className="icon-button danger"
+              title="删除钢筋组"
+              onClick={(e) => {
+                e.stopPropagation();
+                deleteItem(item.id);
+              }}
+            >
+              ×
+            </button>
+          </>
         ) : null}
       </div>
     );
@@ -98,9 +114,35 @@ export function ObjectList() {
         {groups.map(renderItem)}
         {!groups.length ? <div className="empty-hint">还没有钢筋组</div> : null}
       </div>
-      <button className="add-group-button" onClick={addRebarGroup}>
-        + 新建钢筋组
-      </button>
+      <div className="object-footer">
+        <button className="add-group-button" onClick={addRebarGroup}>
+          + 新建钢筋组
+        </button>
+        <button
+          className="import-group-button"
+          onClick={() => fileRef.current?.click()}
+          title="从已保存的钢筋组模板文件导入复用"
+        >
+          导入模板
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden-file"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+              const text = await file.text();
+              importRebarGroup(JSON.parse(text));
+            } catch {
+              setNotice('导入钢筋组失败：JSON 解析错误');
+            }
+            e.target.value = '';
+          }}
+        />
+      </div>
     </aside>
   );
 }
