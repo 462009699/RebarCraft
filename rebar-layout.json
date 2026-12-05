@@ -1,0 +1,3323 @@
+{
+  "version": 1,
+  "evaluationMode": "manual",
+  "items": [
+    {
+      "id": "construction",
+      "kind": "construction",
+      "name": "构造线",
+      "visible": true,
+      "graph": {
+        "nodes": [
+          {
+            "id": "param_number_39215d8e",
+            "type": "nodeCard",
+            "position": {
+              "x": 189.94600136237904,
+              "y": -9.834623198485843
+            },
+            "data": {
+              "kind": "param.number",
+              "props": {
+                "key": "P1_a96a",
+                "label": "盖梁宽",
+                "value": 12000,
+                "unit": "mm",
+                "min": 0,
+                "max": 10000,
+                "step": 1,
+                "exposed": true
+              },
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "param_number_fec590a8",
+            "type": "nodeCard",
+            "position": {
+              "x": 184.665357740704,
+              "y": 178.8184805918472
+            },
+            "data": {
+              "kind": "param.number",
+              "props": {
+                "key": "P2_02f6",
+                "label": "盖梁高",
+                "value": 1500,
+                "unit": "mm",
+                "min": 0,
+                "max": 10000,
+                "step": 1,
+                "exposed": true
+              },
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "output_construction_c8325bc0",
+            "type": "nodeCard",
+            "position": {
+              "x": 1978.9929626536527,
+              "y": 316.566150682833
+            },
+            "data": {
+              "kind": "output.construction",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "param_number_d55be19c",
+            "type": "nodeCard",
+            "position": {
+              "x": 115.85880765722877,
+              "y": 360.5093461327323
+            },
+            "data": {
+              "kind": "param.number",
+              "props": {
+                "key": "P3_0721",
+                "label": "倒角高度",
+                "value": 700,
+                "unit": "mm",
+                "min": 0,
+                "max": 10000,
+                "step": 1,
+                "exposed": true
+              },
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "param_number_096734fc",
+            "type": "nodeCard",
+            "position": {
+              "x": 97.47263327094126,
+              "y": 544.2402393448428
+            },
+            "data": {
+              "kind": "param.number",
+              "props": {
+                "key": "P4_e7df",
+                "label": "倒角宽度",
+                "value": 1050,
+                "unit": "mm",
+                "min": 0,
+                "max": 10000,
+                "step": 1,
+                "exposed": true
+              },
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "math_arith_a52e2a1c",
+            "type": "nodeCard",
+            "position": {
+              "x": 526.7965761932961,
+              "y": 370.0461069229147
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "-"
+              },
+              "values": {
+                "a": 0,
+                "b": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "point_xy_38ddb1ba",
+            "type": "nodeCard",
+            "position": {
+              "x": 810.2075161520543,
+              "y": -28.538949545719905
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "point_xy_bf74c16a",
+            "type": "nodeCard",
+            "position": {
+              "x": 813.1211235056005,
+              "y": 98.20297033353724
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "point_xy_54b3db37",
+            "type": "nodeCard",
+            "position": {
+              "x": 817.4915345359198,
+              "y": 245.34014168761735
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "point_xy_009bb450",
+            "type": "nodeCard",
+            "position": {
+              "x": 832.0595713036503,
+              "y": 399.7613314255629
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "point_xy_0a38b488",
+            "type": "nodeCard",
+            "position": {
+              "x": 834.9731786571966,
+              "y": 549.8121101331892
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "point_xy_0f674d38",
+            "type": "nodeCard",
+            "position": {
+              "x": 822.235627691563,
+              "y": 746.3235486825193
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "curve_line_50db496d",
+            "type": "nodeCard",
+            "position": {
+              "x": 1138.0436685550665,
+              "y": 7.712061299921302
+            },
+            "data": {
+              "kind": "curve.line",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "curve_line_0801c781",
+            "type": "nodeCard",
+            "position": {
+              "x": 1151.1549016460242,
+              "y": 186.898913543009
+            },
+            "data": {
+              "kind": "curve.line",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "curve_line_8825834c",
+            "type": "nodeCard",
+            "position": {
+              "x": 1174.4637604743932,
+              "y": 320.92485180613147
+            },
+            "data": {
+              "kind": "curve.line",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "curve_line_94ffd4f2",
+            "type": "nodeCard",
+            "position": {
+              "x": 1154.0685089995702,
+              "y": 473.8892378673039
+            },
+            "data": {
+              "kind": "curve.line",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "curve_line_e1fa6e60",
+            "type": "nodeCard",
+            "position": {
+              "x": 1144.8093310602087,
+              "y": 652.360108494257
+            },
+            "data": {
+              "kind": "curve.line",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "contour_closed_cfff3fc7",
+            "type": "nodeCard",
+            "position": {
+              "x": 1567.5245623975773,
+              "y": 297.458935162728
+            },
+            "data": {
+              "kind": "contour.closed",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          },
+          {
+            "id": "curve_line_953169e7",
+            "type": "nodeCard",
+            "position": {
+              "x": 1146.9134024814182,
+              "y": 819.8922995683997
+            },
+            "data": {
+              "kind": "curve.line",
+              "props": {},
+              "values": {},
+              "itemId": "construction"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_13cb28d1-120c-443f-b38d-0a34379787ea",
+            "source": "param_number_39215d8e",
+            "sourceHandle": "value",
+            "target": "math_arith_a52e2a1c",
+            "targetHandle": "a"
+          },
+          {
+            "id": "e_ed23d32f-955e-47b6-a0b6-db5840a1254f",
+            "source": "param_number_fec590a8",
+            "sourceHandle": "value",
+            "target": "point_xy_38ddb1ba",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_72ec4c2e-5e4b-441d-8b40-b29b9847b8ed",
+            "source": "param_number_fec590a8",
+            "sourceHandle": "value",
+            "target": "point_xy_bf74c16a",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_febee886-8cad-4971-b329-214e72a8a2cf",
+            "source": "param_number_39215d8e",
+            "sourceHandle": "value",
+            "target": "point_xy_bf74c16a",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_5c807431-6e8e-44f7-93d5-fc21cd763d39",
+            "source": "param_number_39215d8e",
+            "sourceHandle": "value",
+            "target": "point_xy_54b3db37",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_26a3d792-4d1b-45b5-9495-285605995503",
+            "source": "param_number_d55be19c",
+            "sourceHandle": "value",
+            "target": "point_xy_54b3db37",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_e13360c1-d707-416f-bd0c-23f9a707248a",
+            "source": "math_arith_a52e2a1c",
+            "sourceHandle": "result",
+            "target": "point_xy_009bb450",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_83e967e8-2260-48e7-95c5-1ac66c93018b",
+            "source": "param_number_096734fc",
+            "sourceHandle": "value",
+            "target": "point_xy_0a38b488",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_d50613bc-552a-44ad-a921-b9a108d9c226",
+            "source": "param_number_d55be19c",
+            "sourceHandle": "value",
+            "target": "point_xy_0f674d38",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_459569ee-63b4-44fa-9716-7df319d4789f",
+            "source": "point_xy_38ddb1ba",
+            "sourceHandle": "point",
+            "target": "curve_line_50db496d",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_551bd138-4e11-41e7-b5fc-9a26b98da598",
+            "source": "point_xy_bf74c16a",
+            "sourceHandle": "point",
+            "target": "curve_line_50db496d",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_8e1185a5-aa89-4835-88e4-aa8468541b47",
+            "source": "point_xy_bf74c16a",
+            "sourceHandle": "point",
+            "target": "curve_line_0801c781",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_f4943299-bb22-4a59-9804-d1d2d5ecd991",
+            "source": "point_xy_54b3db37",
+            "sourceHandle": "point",
+            "target": "curve_line_0801c781",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_dc4bff0f-b641-4148-b1ab-2ec971024d89",
+            "source": "point_xy_54b3db37",
+            "sourceHandle": "point",
+            "target": "curve_line_8825834c",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_b582bda3-1354-44e5-8b79-a528cb0b901e",
+            "source": "point_xy_009bb450",
+            "sourceHandle": "point",
+            "target": "curve_line_8825834c",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_76c6e60a-7c20-48d2-bffe-ee79529c19b6",
+            "source": "point_xy_009bb450",
+            "sourceHandle": "point",
+            "target": "curve_line_94ffd4f2",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_8eb07b7b-394a-490b-beaf-004c378629d1",
+            "source": "point_xy_0a38b488",
+            "sourceHandle": "point",
+            "target": "curve_line_94ffd4f2",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_3962c1e5-09ed-4bb0-9174-040a3d5b2753",
+            "source": "point_xy_0a38b488",
+            "sourceHandle": "point",
+            "target": "curve_line_e1fa6e60",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_5a4565d2-1f7d-4878-bcba-833b7a38829c",
+            "source": "point_xy_0f674d38",
+            "sourceHandle": "point",
+            "target": "curve_line_e1fa6e60",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_7668e758-53e9-433d-bc88-edcb7a0b93d1",
+            "source": "curve_line_50db496d",
+            "sourceHandle": "curve",
+            "target": "contour_closed_cfff3fc7",
+            "targetHandle": "curves"
+          },
+          {
+            "id": "e_053a2099-66fd-4785-9e37-eacad6b8aabc",
+            "source": "curve_line_0801c781",
+            "sourceHandle": "curve",
+            "target": "contour_closed_cfff3fc7",
+            "targetHandle": "curves"
+          },
+          {
+            "id": "e_32ca9fe3-2ea6-49ea-86c8-7d1dcbfe6958",
+            "source": "curve_line_8825834c",
+            "sourceHandle": "curve",
+            "target": "contour_closed_cfff3fc7",
+            "targetHandle": "curves"
+          },
+          {
+            "id": "e_1e9ec985-48f5-4960-89c7-8f74da30c1a2",
+            "source": "curve_line_94ffd4f2",
+            "sourceHandle": "curve",
+            "target": "contour_closed_cfff3fc7",
+            "targetHandle": "curves"
+          },
+          {
+            "id": "e_aee86133-3a14-473c-a43f-1cc2141d04f9",
+            "source": "curve_line_e1fa6e60",
+            "sourceHandle": "curve",
+            "target": "contour_closed_cfff3fc7",
+            "targetHandle": "curves"
+          },
+          {
+            "id": "e_da3703bb-0e06-4e98-ae8c-a156e20b1f6c",
+            "source": "contour_closed_cfff3fc7",
+            "sourceHandle": "loop",
+            "target": "output_construction_c8325bc0",
+            "targetHandle": "outer"
+          },
+          {
+            "id": "e_c1c6845e-6e4c-4a7d-b4f4-05dbf2729081",
+            "source": "point_xy_0f674d38",
+            "sourceHandle": "point",
+            "target": "curve_line_953169e7",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_777fbfcd-5c49-45ca-ad4b-7f9ccb684b37",
+            "source": "point_xy_38ddb1ba",
+            "sourceHandle": "point",
+            "target": "curve_line_953169e7",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_1cc18a0b-33a7-48c1-92eb-30e1416ae1eb",
+            "source": "curve_line_953169e7",
+            "sourceHandle": "curve",
+            "target": "contour_closed_cfff3fc7",
+            "targetHandle": "curves"
+          },
+          {
+            "id": "e_wq3f5041qr",
+            "source": "param_number_096734fc",
+            "sourceHandle": "value",
+            "target": "math_arith_a52e2a1c",
+            "targetHandle": "b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "g_98f5139e",
+      "kind": "rebar",
+      "name": "N1",
+      "color": "#f97316",
+      "visible": true,
+      "graph": {
+        "nodes": [
+          {
+            "id": "output_rebar_e9c2d918",
+            "type": "nodeCard",
+            "position": {
+              "x": 1593.4140481148931,
+              "y": 65.69896271189488
+            },
+            "data": {
+              "kind": "output.rebar",
+              "props": {},
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "vector_xy_39541in9",
+            "type": "nodeCard",
+            "position": {
+              "x": -52.398179760989315,
+              "y": 257.54142080484246
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 60,
+                "y": -60
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "point_xy_iydihnwb",
+            "type": "nodeCard",
+            "position": {
+              "x": -51.09509252725306,
+              "y": 117.95502497983458
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "point_addVector_exaylxt0",
+            "type": "nodeCard",
+            "position": {
+              "x": 271.5417669655038,
+              "y": 167.06132963112736
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "ref_param_oczp90qa",
+            "type": "nodeCard",
+            "position": {
+              "x": -337.8320501703084,
+              "y": -107.4268020805438
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P1_a96a"
+              },
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "ref_param_i5or83wg",
+            "type": "nodeCard",
+            "position": {
+              "x": -348.4420661358812,
+              "y": 18.3776729398192
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P2_02f6"
+              },
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "point_xy_ktkyqxx9",
+            "type": "nodeCard",
+            "position": {
+              "x": -6.451124167086874,
+              "y": -440.39536894752297
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "vector_xy_n9tqogur",
+            "type": "nodeCard",
+            "position": {
+              "x": -16.802748886981206,
+              "y": -239.39643487236975
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": -60,
+                "y": -60
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "point_addVector_456lf3q1",
+            "type": "nodeCard",
+            "position": {
+              "x": 291.1972511130189,
+              "y": -301.39643487236975
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "vector_xy_plwibyk3",
+            "type": "nodeCard",
+            "position": {
+              "x": 289.2269622828588,
+              "y": -121.70118812192506
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": -490
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "point_addVector_u6nncdj7",
+            "type": "nodeCard",
+            "position": {
+              "x": 617.7546918120108,
+              "y": -179.1361058717768
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "point_addVector_oa34xtci",
+            "type": "nodeCard",
+            "position": {
+              "x": 634.4133877572322,
+              "y": 71.41418419083573
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "rebar_group_fsx3wr6l",
+            "type": "nodeCard",
+            "position": {
+              "x": 1272.5300622581092,
+              "y": 36.55270316109659
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "rebar_line_zbkw7c10",
+            "type": "nodeCard",
+            "position": {
+              "x": 949.6824335913949,
+              "y": -190.80478181546306
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "rebar_line_v4adf9qw",
+            "type": "nodeCard",
+            "position": {
+              "x": 937.5567010593116,
+              "y": -16.497376666767344
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_98f5139e"
+            }
+          },
+          {
+            "id": "rebar_line_v6n2lc3g",
+            "type": "nodeCard",
+            "position": {
+              "x": 937.5567010593116,
+              "y": 169.93576101401158
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_98f5139e"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_og9ay6nh9g",
+            "source": "point_xy_iydihnwb",
+            "sourceHandle": "point",
+            "target": "point_addVector_exaylxt0",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_9pubuuk55k",
+            "source": "ref_param_i5or83wg",
+            "sourceHandle": "value",
+            "target": "point_xy_iydihnwb",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_zhw561fjjp",
+            "source": "ref_param_i5or83wg",
+            "sourceHandle": "value",
+            "target": "point_xy_ktkyqxx9",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_dhzw1ef13w",
+            "source": "ref_param_oczp90qa",
+            "sourceHandle": "value",
+            "target": "point_xy_ktkyqxx9",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_hmqfpr4nbc",
+            "source": "vector_xy_39541in9",
+            "sourceHandle": "vector",
+            "target": "point_addVector_exaylxt0",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_bu6u7qdjuz",
+            "source": "point_xy_ktkyqxx9",
+            "sourceHandle": "point",
+            "target": "point_addVector_456lf3q1",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_6ofdbh0xat",
+            "source": "vector_xy_n9tqogur",
+            "sourceHandle": "vector",
+            "target": "point_addVector_456lf3q1",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_kdaw0fhebn",
+            "source": "point_addVector_456lf3q1",
+            "sourceHandle": "point",
+            "target": "point_addVector_u6nncdj7",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_g1d06phg6j",
+            "source": "vector_xy_plwibyk3",
+            "sourceHandle": "vector",
+            "target": "point_addVector_u6nncdj7",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_09hd8h078o",
+            "source": "point_addVector_exaylxt0",
+            "sourceHandle": "point",
+            "target": "point_addVector_oa34xtci",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_096q5vznc3",
+            "source": "vector_xy_plwibyk3",
+            "sourceHandle": "vector",
+            "target": "point_addVector_oa34xtci",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_xasbvvmkpj",
+            "source": "point_addVector_456lf3q1",
+            "sourceHandle": "point",
+            "target": "rebar_line_zbkw7c10",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_5nadddncap",
+            "source": "point_addVector_u6nncdj7",
+            "sourceHandle": "point",
+            "target": "rebar_line_zbkw7c10",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_f3mc9pb0fp",
+            "source": "point_addVector_456lf3q1",
+            "sourceHandle": "point",
+            "target": "rebar_line_v4adf9qw",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_ki4q9cwrrh",
+            "source": "point_addVector_exaylxt0",
+            "sourceHandle": "point",
+            "target": "rebar_line_v4adf9qw",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_ew8fjksg61",
+            "source": "point_addVector_oa34xtci",
+            "sourceHandle": "point",
+            "target": "rebar_line_v6n2lc3g",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_lx69u3x6ia",
+            "source": "point_addVector_exaylxt0",
+            "sourceHandle": "point",
+            "target": "rebar_line_v6n2lc3g",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_aov141bzxp",
+            "source": "rebar_line_zbkw7c10",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_fsx3wr6l",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_nvdlobi6ld",
+            "source": "rebar_line_v4adf9qw",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_fsx3wr6l",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_7k4tcj7cc7",
+            "source": "rebar_line_v6n2lc3g",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_fsx3wr6l",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_l4ugyioiyt",
+            "source": "rebar_group_fsx3wr6l",
+            "sourceHandle": "rebars",
+            "target": "output_rebar_e9c2d918",
+            "targetHandle": "rebars"
+          }
+        ]
+      }
+    },
+    {
+      "id": "g_b8hs1m5k",
+      "kind": "rebar",
+      "name": "N2",
+      "color": "#22c55e",
+      "visible": true,
+      "graph": {
+        "nodes": [
+          {
+            "id": "contour_offset_wu8mvm6g",
+            "type": "nodeCard",
+            "position": {
+              "x": 49.87365627528176,
+              "y": 215.14869835499707
+            },
+            "data": {
+              "kind": "contour.offset",
+              "props": {},
+              "values": {
+                "distance": 60
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "ref_construction_o2lxe0zv",
+            "type": "nodeCard",
+            "position": {
+              "x": -250.67660854117594,
+              "y": 214.43695591369436
+            },
+            "data": {
+              "kind": "ref.construction",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "point_xy_5o5a4n14",
+            "type": "nodeCard",
+            "position": {
+              "x": -189.1680611939663,
+              "y": 434.56669150806067
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 88.4,
+                "y": 0
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "vector_xy_5jznr04s",
+            "type": "nodeCard",
+            "position": {
+              "x": -187.5966637430834,
+              "y": 586.346778600251
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 9999
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_xoezoye2",
+            "type": "nodeCard",
+            "position": {
+              "x": 771.2625524626784,
+              "y": 654.1734631777017
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "vector_xy_vv0gsml6",
+            "type": "nodeCard",
+            "position": {
+              "x": 459.8454858441032,
+              "y": 709.3554937909946
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 490
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "point_addVector_2kcko61p",
+            "type": "nodeCard",
+            "position": {
+              "x": 761.8454858441032,
+              "y": 337.35549379099496
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "rebar_line_yrxt17c4",
+            "type": "nodeCard",
+            "position": {
+              "x": 1217.8454858441032,
+              "y": 421.35549379099473
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "point_xy_fzfcy7xz",
+            "type": "nodeCard",
+            "position": {
+              "x": 33.1856311608276,
+              "y": 870.5563432205875
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 60
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "vector_xy_4nws0mos",
+            "type": "nodeCard",
+            "position": {
+              "x": 27.962327781050874,
+              "y": 1023.7732423607051
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": 0
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_30g1679e",
+            "type": "nodeCard",
+            "position": {
+              "x": 766.118014468902,
+              "y": 884.7440511067332
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "point_xy_9p1fsksj",
+            "type": "nodeCard",
+            "position": {
+              "x": 783.6002167220864,
+              "y": 1154.3558268551237
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 60
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "ref_param_re0tnmmw",
+            "type": "nodeCard",
+            "position": {
+              "x": 98.22465246197942,
+              "y": 1276.993819770604
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P1_a96a"
+              },
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "math_arith_avzq58aa",
+            "type": "nodeCard",
+            "position": {
+              "x": 492.83632858118114,
+              "y": 1154.3558268551237
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "×"
+              },
+              "values": {
+                "a": 0,
+                "b": 0.5
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "rebar_line_5x2kbz9x",
+            "type": "nodeCard",
+            "position": {
+              "x": 1210.6929171116094,
+              "y": 742.7499317379779
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "rebar_line_vxtl59lp",
+            "type": "nodeCard",
+            "position": {
+              "x": 1210.6929171116094,
+              "y": 1004.7499317379777
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "rebar_group_nlbdwikx",
+            "type": "nodeCard",
+            "position": {
+              "x": 1602.6929171116087,
+              "y": 798.7499317379779
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "output_rebar_we8347kp",
+            "type": "nodeCard",
+            "position": {
+              "x": 2645.4794729481855,
+              "y": 1067.9464173419742
+            },
+            "data": {
+              "kind": "output.rebar",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "rebar_mirror_k07cm5vb",
+            "type": "nodeCard",
+            "position": {
+              "x": 2011.7331207541592,
+              "y": 1007.9773127896617
+            },
+            "data": {
+              "kind": "rebar.mirror",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "rebar_group_ew0xj35y",
+            "type": "nodeCard",
+            "position": {
+              "x": 2316.843655710759,
+              "y": 1044.3663390558486
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "point_xy_f0e4oyj5",
+            "type": "nodeCard",
+            "position": {
+              "x": 1681.808634800775,
+              "y": 1195.9126501005608
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 10
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          },
+          {
+            "id": "point_xy_8fv6znkl",
+            "type": "nodeCard",
+            "position": {
+              "x": 1670.907701659178,
+              "y": 1021.2771107013912
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "g_b8hs1m5k"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_3g8mh3ht38",
+            "source": "ref_construction_o2lxe0zv",
+            "sourceHandle": "outer",
+            "target": "contour_offset_wu8mvm6g",
+            "targetHandle": "contour"
+          },
+          {
+            "id": "e_zwewu1mly6",
+            "source": "point_xy_5o5a4n14",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_xoezoye2",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_n6p68tdu1c",
+            "source": "vector_xy_5jznr04s",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_xoezoye2",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_ldnl6gzsur",
+            "source": "contour_offset_wu8mvm6g",
+            "sourceHandle": "loop",
+            "target": "geom_rayFirstHit_xoezoye2",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_g3blppdcmz",
+            "source": "geom_rayFirstHit_xoezoye2",
+            "sourceHandle": "point",
+            "target": "point_addVector_2kcko61p",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_pdqflhtami",
+            "source": "vector_xy_vv0gsml6",
+            "sourceHandle": "vector",
+            "target": "point_addVector_2kcko61p",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_r4g3lqb5fm",
+            "source": "geom_rayFirstHit_xoezoye2",
+            "sourceHandle": "point",
+            "target": "rebar_line_yrxt17c4",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_2kxivbbtxl",
+            "source": "point_addVector_2kcko61p",
+            "sourceHandle": "point",
+            "target": "rebar_line_yrxt17c4",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_3925c4utxm",
+            "source": "point_xy_fzfcy7xz",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_30g1679e",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_zzf3qzkizz",
+            "source": "vector_xy_4nws0mos",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_30g1679e",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_au6h2eae1p",
+            "source": "contour_offset_wu8mvm6g",
+            "sourceHandle": "loop",
+            "target": "geom_rayFirstHit_30g1679e",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_m08ineq5pt",
+            "source": "ref_param_re0tnmmw",
+            "sourceHandle": "value",
+            "target": "math_arith_avzq58aa",
+            "targetHandle": "a"
+          },
+          {
+            "id": "e_tg9504lxhe",
+            "source": "math_arith_avzq58aa",
+            "sourceHandle": "result",
+            "target": "point_xy_9p1fsksj",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_jjk4v5tbfz",
+            "source": "geom_rayFirstHit_xoezoye2",
+            "sourceHandle": "point",
+            "target": "rebar_line_5x2kbz9x",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_zi5vfzs7t8",
+            "source": "geom_rayFirstHit_30g1679e",
+            "sourceHandle": "point",
+            "target": "rebar_line_5x2kbz9x",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_wx5kp34d3",
+            "source": "geom_rayFirstHit_30g1679e",
+            "sourceHandle": "point",
+            "target": "rebar_line_vxtl59lp",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_eio3aeizka",
+            "source": "point_xy_9p1fsksj",
+            "sourceHandle": "point",
+            "target": "rebar_line_vxtl59lp",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_zadfzi7yub",
+            "source": "rebar_line_yrxt17c4",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_nlbdwikx",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_m5mpo4qzrw",
+            "source": "rebar_line_5x2kbz9x",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_nlbdwikx",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_f0tijizh36",
+            "source": "rebar_line_vxtl59lp",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_nlbdwikx",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_1lbsmzxh27",
+            "source": "rebar_group_nlbdwikx",
+            "sourceHandle": "rebars",
+            "target": "rebar_mirror_k07cm5vb",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_lx9mvkgdpl",
+            "source": "math_arith_avzq58aa",
+            "sourceHandle": "result",
+            "target": "point_xy_8fv6znkl",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_1y21qjbe6n",
+            "source": "math_arith_avzq58aa",
+            "sourceHandle": "result",
+            "target": "point_xy_f0e4oyj5",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_odogkpqlqx",
+            "source": "point_xy_8fv6znkl",
+            "sourceHandle": "point",
+            "target": "rebar_mirror_k07cm5vb",
+            "targetHandle": "axisP0"
+          },
+          {
+            "id": "e_ft9194m9dc",
+            "source": "point_xy_f0e4oyj5",
+            "sourceHandle": "point",
+            "target": "rebar_mirror_k07cm5vb",
+            "targetHandle": "axisP1"
+          },
+          {
+            "id": "e_bb1mhzrebe",
+            "source": "rebar_mirror_k07cm5vb",
+            "sourceHandle": "rebars",
+            "target": "rebar_group_ew0xj35y",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_2qdb12q6q1",
+            "source": "rebar_group_nlbdwikx",
+            "sourceHandle": "rebars",
+            "target": "rebar_group_ew0xj35y",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_hxdymn40tr",
+            "source": "rebar_group_ew0xj35y",
+            "sourceHandle": "rebars",
+            "target": "output_rebar_we8347kp",
+            "targetHandle": "rebars"
+          }
+        ]
+      }
+    },
+    {
+      "id": "g_o7idgma6",
+      "kind": "rebar",
+      "name": "N3",
+      "color": "#eab308",
+      "visible": true,
+      "graph": {
+        "nodes": [
+          {
+            "id": "out_zhu8ah",
+            "type": "nodeCard",
+            "position": {
+              "x": 2706.819926872846,
+              "y": 612.4619700410948
+            },
+            "data": {
+              "kind": "output.rebar",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_xy_hw77a68c",
+            "type": "nodeCard",
+            "position": {
+              "x": -250.29990022973837,
+              "y": 262.96333429836784
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 3340,
+                "y": 0
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "ref_rebarGroup_r4km4iy2",
+            "type": "nodeCard",
+            "position": {
+              "x": -236.82643453270222,
+              "y": 109.27007725070484
+            },
+            "data": {
+              "kind": "ref.rebarGroup",
+              "props": {
+                "targetItemId": "g_98f5139e"
+              },
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "vector_xy_scmr2e91",
+            "type": "nodeCard",
+            "position": {
+              "x": -257.0882632892293,
+              "y": 398.35379909970845
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 1
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_4p74bry9",
+            "type": "nodeCard",
+            "position": {
+              "x": 141.1395179193055,
+              "y": 172.4190786843729
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "vector_xy_c5ybpw3t",
+            "type": "nodeCard",
+            "position": {
+              "x": 150.36678723583117,
+              "y": 506.64046432452477
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": -1
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_0nrbpfi4",
+            "type": "nodeCard",
+            "position": {
+              "x": 681.0737717040902,
+              "y": 565.7758796483524
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "ref_rebarGroup_3f8jsq1h",
+            "type": "nodeCard",
+            "position": {
+              "x": 147.42385141876963,
+              "y": 696.4598245249989
+            },
+            "data": {
+              "kind": "ref.rebarGroup",
+              "props": {
+                "targetItemId": "g_b8hs1m5k"
+              },
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "rebar_line_11ab5d1a",
+            "type": "nodeCard",
+            "position": {
+              "x": 1306.737041898614,
+              "y": 380.80041881750805
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "vector_xy_kp4wtl58",
+            "type": "nodeCard",
+            "position": {
+              "x": 173.63735397392983,
+              "y": -0.6263771046319988
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": -28.4
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_addVector_56lxqrn1",
+            "type": "nodeCard",
+            "position": {
+              "x": 462.9013165234186,
+              "y": 118.10937018156929
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "vector_xy_997mbnor",
+            "type": "nodeCard",
+            "position": {
+              "x": 704.4825733227127,
+              "y": 776.7977922906181
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 28.4,
+                "y": 28.4
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_addVector_0ktq8dye",
+            "type": "nodeCard",
+            "position": {
+              "x": 1023.8034877297529,
+              "y": 697.6273176442444
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "vector_xy_rkgop588",
+            "type": "nodeCard",
+            "position": {
+              "x": 467.9032042290356,
+              "y": -119.91429240700701
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": -250,
+                "y": 0
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_addVector_dftb19nj",
+            "type": "nodeCard",
+            "position": {
+              "x": 781.6888372252733,
+              "y": -13.294409355145064
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_addVector_hh0mj4lh",
+            "type": "nodeCard",
+            "position": {
+              "x": 1254.7819132509835,
+              "y": 949.2691507098725
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "vector_xy_sn17cpaf",
+            "type": "nodeCard",
+            "position": {
+              "x": 955.8982974828808,
+              "y": 958.0841128694633
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 250,
+                "y": 0
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "rebar_line_y2y5xian",
+            "type": "nodeCard",
+            "position": {
+              "x": 1554.5894922789846,
+              "y": 873.0351398661612
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "rebar_line_iekd0ymd",
+            "type": "nodeCard",
+            "position": {
+              "x": 1214.1815947654513,
+              "y": 126.73349344066591
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "rebar_group_5heyaeb5",
+            "type": "nodeCard",
+            "position": {
+              "x": 1781.806596482143,
+              "y": 521.5940650777158
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "rebar_mirror_nq3ms5hq",
+            "type": "nodeCard",
+            "position": {
+              "x": 2167.063987693892,
+              "y": 886.6974047265088
+            },
+            "data": {
+              "kind": "rebar.mirror",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "rebar_group_0t0fkjl3",
+            "type": "nodeCard",
+            "position": {
+              "x": 2322.765921165093,
+              "y": 599.0446801780179
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_xy_ykmfcpx9",
+            "type": "nodeCard",
+            "position": {
+              "x": 1840.155902799907,
+              "y": 1060.872448948531
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "ref_param_y4x3l8vo",
+            "type": "nodeCard",
+            "position": {
+              "x": 1297.8381514722475,
+              "y": 1149.2794789703144
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P1_a96a"
+              },
+              "values": {},
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "math_arith_n8frkl8i",
+            "type": "nodeCard",
+            "position": {
+              "x": 1556.4617019837347,
+              "y": 1092.5406388070803
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "×"
+              },
+              "values": {
+                "a": 0,
+                "b": 0.5
+              },
+              "itemId": "g_o7idgma6"
+            }
+          },
+          {
+            "id": "point_xy_ux236ol6",
+            "type": "nodeCard",
+            "position": {
+              "x": 1844.114426532226,
+              "y": 1237.6865089920984
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 10
+              },
+              "itemId": "g_o7idgma6"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_lu6t32mk6c",
+            "source": "point_xy_hw77a68c",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_4p74bry9",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_5ds3z6e7do",
+            "source": "vector_xy_scmr2e91",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_4p74bry9",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_ovspf8r354",
+            "source": "ref_rebarGroup_r4km4iy2",
+            "sourceHandle": "rebars",
+            "target": "geom_rayFirstHit_4p74bry9",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_6l1z8ujc9c",
+            "source": "vector_xy_c5ybpw3t",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_0nrbpfi4",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_2n9xljc0ru",
+            "source": "ref_rebarGroup_3f8jsq1h",
+            "sourceHandle": "rebars",
+            "target": "geom_rayFirstHit_0nrbpfi4",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_g1ks7rnmz7",
+            "source": "geom_rayFirstHit_4p74bry9",
+            "sourceHandle": "point",
+            "target": "point_addVector_56lxqrn1",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_sr4reidl7t",
+            "source": "vector_xy_kp4wtl58",
+            "sourceHandle": "vector",
+            "target": "point_addVector_56lxqrn1",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_qdw0vv344b",
+            "source": "point_addVector_56lxqrn1",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_0nrbpfi4",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_owxff63x94",
+            "source": "point_addVector_56lxqrn1",
+            "sourceHandle": "point",
+            "target": "rebar_line_11ab5d1a",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_58m5zal6ks",
+            "source": "geom_rayFirstHit_0nrbpfi4",
+            "sourceHandle": "point",
+            "target": "point_addVector_0ktq8dye",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_lddqki9f2w",
+            "source": "vector_xy_997mbnor",
+            "sourceHandle": "vector",
+            "target": "point_addVector_0ktq8dye",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_qmu5km2rz1",
+            "source": "point_addVector_0ktq8dye",
+            "sourceHandle": "point",
+            "target": "rebar_line_11ab5d1a",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_vj3qid19xz",
+            "source": "vector_xy_rkgop588",
+            "sourceHandle": "vector",
+            "target": "point_addVector_dftb19nj",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_yz6uulmla5",
+            "source": "point_addVector_56lxqrn1",
+            "sourceHandle": "point",
+            "target": "point_addVector_dftb19nj",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_9b1h4ppofo",
+            "source": "vector_xy_sn17cpaf",
+            "sourceHandle": "vector",
+            "target": "point_addVector_hh0mj4lh",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_vw9iqg2bff",
+            "source": "point_addVector_0ktq8dye",
+            "sourceHandle": "point",
+            "target": "point_addVector_hh0mj4lh",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_or8cgpqaw4",
+            "source": "point_addVector_0ktq8dye",
+            "sourceHandle": "point",
+            "target": "rebar_line_y2y5xian",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_mdqhc86xbu",
+            "source": "point_addVector_hh0mj4lh",
+            "sourceHandle": "point",
+            "target": "rebar_line_y2y5xian",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_s7ds6i3gt7",
+            "source": "point_addVector_dftb19nj",
+            "sourceHandle": "point",
+            "target": "rebar_line_iekd0ymd",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_ghte8xauha",
+            "source": "point_addVector_56lxqrn1",
+            "sourceHandle": "point",
+            "target": "rebar_line_iekd0ymd",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_urwe5m4zrd",
+            "source": "rebar_line_iekd0ymd",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_5heyaeb5",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_oprza0ibf5",
+            "source": "rebar_line_11ab5d1a",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_5heyaeb5",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_qudb4noips",
+            "source": "rebar_line_y2y5xian",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_5heyaeb5",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_l81j9pf1o",
+            "source": "rebar_group_5heyaeb5",
+            "sourceHandle": "rebars",
+            "target": "rebar_group_0t0fkjl3",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_iuvvd1wm0n",
+            "source": "rebar_mirror_nq3ms5hq",
+            "sourceHandle": "rebars",
+            "target": "rebar_group_0t0fkjl3",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_6u1ev8s88o",
+            "source": "rebar_group_0t0fkjl3",
+            "sourceHandle": "rebars",
+            "target": "out_zhu8ah",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_lxjbnbul75",
+            "source": "ref_param_y4x3l8vo",
+            "sourceHandle": "value",
+            "target": "math_arith_n8frkl8i",
+            "targetHandle": "a"
+          },
+          {
+            "id": "e_qi89xdeu0e",
+            "source": "math_arith_n8frkl8i",
+            "sourceHandle": "result",
+            "target": "point_xy_ykmfcpx9",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_m2pxntnnys",
+            "source": "math_arith_n8frkl8i",
+            "sourceHandle": "result",
+            "target": "point_xy_ux236ol6",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_lb58pz5e9k",
+            "source": "point_xy_ykmfcpx9",
+            "sourceHandle": "point",
+            "target": "rebar_mirror_nq3ms5hq",
+            "targetHandle": "axisP0"
+          },
+          {
+            "id": "e_yfq3jgx1vn",
+            "source": "point_xy_ux236ol6",
+            "sourceHandle": "point",
+            "target": "rebar_mirror_nq3ms5hq",
+            "targetHandle": "axisP1"
+          },
+          {
+            "id": "e_r0cw1u8bfu",
+            "source": "rebar_group_5heyaeb5",
+            "sourceHandle": "rebars",
+            "target": "rebar_mirror_nq3ms5hq",
+            "targetHandle": "rebars"
+          }
+        ]
+      }
+    },
+    {
+      "id": "g_ktyhrdyb",
+      "kind": "rebar",
+      "name": "N4",
+      "color": "#22d3ee",
+      "visible": true,
+      "graph": {
+        "nodes": [
+          {
+            "id": "out_h0w2pr",
+            "type": "nodeCard",
+            "position": {
+              "x": 4777.510284889517,
+              "y": 355.1769182274237
+            },
+            "data": {
+              "kind": "output.rebar",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "ref_rebarGroup_j80otn2c",
+            "type": "nodeCard",
+            "position": {
+              "x": 4.978900699871275,
+              "y": 79.0671739757676
+            },
+            "data": {
+              "kind": "ref.rebarGroup",
+              "props": {
+                "targetItemId": "g_98f5139e"
+              },
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "ref_rebarGroup_f3vyqjlu",
+            "type": "nodeCard",
+            "position": {
+              "x": -5.9919080461565954,
+              "y": 344.0022993689785
+            },
+            "data": {
+              "kind": "ref.rebarGroup",
+              "props": {
+                "targetItemId": "g_b8hs1m5k"
+              },
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_xy_tiofl4k8",
+            "type": "nodeCard",
+            "position": {
+              "x": 14.008091953843447,
+              "y": -218.9977006310213
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 1940,
+                "y": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_0r1avaq4",
+            "type": "nodeCard",
+            "position": {
+              "x": 16.008091953843405,
+              "y": -91.99770063102133
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 1
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_sm5o8h3e",
+            "type": "nodeCard",
+            "position": {
+              "x": 308.0080919538433,
+              "y": -92.99770063102133
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_5flejxl9",
+            "type": "nodeCard",
+            "position": {
+              "x": 318.5322857190123,
+              "y": 69.94655529907939
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": -28.4
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_addVector_5qfpoml1",
+            "type": "nodeCard",
+            "position": {
+              "x": 615.110014177011,
+              "y": 35.156824901130534
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_unjumkmf",
+            "type": "nodeCard",
+            "position": {
+              "x": 611.4817013251271,
+              "y": 222.18595750538645
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": -1,
+                "y": -1
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_tpkj2onc",
+            "type": "nodeCard",
+            "position": {
+              "x": 2057.7928554596774,
+              "y": 301.69875148438547
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_o1xdkslx",
+            "type": "nodeCard",
+            "position": {
+              "x": 1799.9614450122208,
+              "y": 450.5175695158706
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": 1
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_dot_2zyckd6p",
+            "type": "nodeCard",
+            "position": {
+              "x": 1480.218542634769,
+              "y": 706.9657973660533
+            },
+            "data": {
+              "kind": "vector.dot",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_bvavpgjz",
+            "type": "nodeCard",
+            "position": {
+              "x": 818.5506405716069,
+              "y": 562.3914608220142
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_ew0sjth6",
+            "type": "nodeCard",
+            "position": {
+              "x": 735.4793805405201,
+              "y": 782.9528018110617
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": 1
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "ref_param_u9rs4t88",
+            "type": "nodeCard",
+            "position": {
+              "x": 405.9096735692441,
+              "y": 627.4651154283995
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P4_e7df"
+              },
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "ref_param_p2oja9t2",
+            "type": "nodeCard",
+            "position": {
+              "x": 405.9096735692441,
+              "y": 498.6236320605732
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P3_0721"
+              },
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_setLength_75jvmxw2",
+            "type": "nodeCard",
+            "position": {
+              "x": 1098.15810098766,
+              "y": 606.1041911474031
+            },
+            "data": {
+              "kind": "vector.setLength",
+              "props": {},
+              "values": {
+                "length": 28.4
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_setLength_eeu0vejq",
+            "type": "nodeCard",
+            "position": {
+              "x": 1099.8033434767385,
+              "y": 805.1363473365973
+            },
+            "data": {
+              "kind": "vector.setLength",
+              "props": {},
+              "values": {
+                "length": 1
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "math_arith_wjo4mlye",
+            "type": "nodeCard",
+            "position": {
+              "x": 1481.1044902004405,
+              "y": 512.6313580690995
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "×"
+              },
+              "values": {
+                "a": 28.4,
+                "b": 28.4
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "math_arith_jbuzcxru",
+            "type": "nodeCard",
+            "position": {
+              "x": 1815.3959065061524,
+              "y": 648.4372459432948
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "÷"
+              },
+              "values": {
+                "a": 0,
+                "b": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_setLength_d271wclr",
+            "type": "nodeCard",
+            "position": {
+              "x": 2126.882130715251,
+              "y": 575.5591501894833
+            },
+            "data": {
+              "kind": "vector.setLength",
+              "props": {},
+              "values": {
+                "length": 100
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_addVector_fxwejl5t",
+            "type": "nodeCard",
+            "position": {
+              "x": 2487.7587562850103,
+              "y": 457.9340383470899
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_r4z8krs3",
+            "type": "nodeCard",
+            "position": {
+              "x": 2504.255574882121,
+              "y": 660.7082814510029
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "math_arith_8x13e5fl",
+            "type": "nodeCard",
+            "position": {
+              "x": 1899.6179197978088,
+              "y": 980.8279496559026
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "-"
+              },
+              "values": {
+                "a": 0,
+                "b": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_setLength_37l4wblc",
+            "type": "nodeCard",
+            "position": {
+              "x": 2819.0733551607345,
+              "y": 671.3283204243518
+            },
+            "data": {
+              "kind": "vector.setLength",
+              "props": {},
+              "values": {
+                "length": 250
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_addVector_9aycp47b",
+            "type": "nodeCard",
+            "position": {
+              "x": 3113.1014522532582,
+              "y": 633.0838808203439
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_line_osiz4lrc",
+            "type": "nodeCard",
+            "position": {
+              "x": 3425.824827106433,
+              "y": 469.4648998845055
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_line_e674zg6n",
+            "type": "nodeCard",
+            "position": {
+              "x": 2874.827862160879,
+              "y": 174.22782028948362
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_group_4yz81fen",
+            "type": "nodeCard",
+            "position": {
+              "x": 3703.007999277103,
+              "y": 310.2519746232898
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_jnc4jji7",
+            "type": "nodeCard",
+            "position": {
+              "x": 716.5676461451131,
+              "y": -142.06740806642935
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 400,
+                "y": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_addVector_8zk779oc",
+            "type": "nodeCard",
+            "position": {
+              "x": 1193.6941237520048,
+              "y": -416.7472570396013
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_line_zidlexcb",
+            "type": "nodeCard",
+            "position": {
+              "x": 1683.9934892521298,
+              "y": -102.905954781483
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_a30mu7bh",
+            "type": "nodeCard",
+            "position": {
+              "x": 1285.8442789567953,
+              "y": -670.1418417596506
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 1,
+                "y": -1
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "geom_rayFirstHit_m374i9n8",
+            "type": "nodeCard",
+            "position": {
+              "x": 1627.4576289145864,
+              "y": -553.4677741923988
+            },
+            "data": {
+              "kind": "geom.rayFirstHit",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_yn1rlx0n",
+            "type": "nodeCard",
+            "position": {
+              "x": 1614.6400966694905,
+              "y": -330.92856019663475
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": -28.4,
+                "y": 28.4
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_addVector_h9hvrfek",
+            "type": "nodeCard",
+            "position": {
+              "x": 2049.563120206043,
+              "y": -515.4768908277886
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_line_otvdxeod",
+            "type": "nodeCard",
+            "position": {
+              "x": 2392.507935211416,
+              "y": -385.218894070404
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "vector_xy_qf61si6b",
+            "type": "nodeCard",
+            "position": {
+              "x": 2014.3169282536273,
+              "y": -796.156946051874
+            },
+            "data": {
+              "kind": "vector.xy",
+              "props": {},
+              "values": {
+                "x": 250,
+                "y": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_addVector_u7u0qocy",
+            "type": "nodeCard",
+            "position": {
+              "x": 2407.4949057217823,
+              "y": -701.0242944953407
+            },
+            "data": {
+              "kind": "point.addVector",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_line_qncwcqjl",
+            "type": "nodeCard",
+            "position": {
+              "x": 2867.095876701779,
+              "y": -655.5443378137514
+            },
+            "data": {
+              "kind": "rebar.line",
+              "props": {},
+              "values": {
+                "diameter": 16
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_mirror_hbbz0i8m",
+            "type": "nodeCard",
+            "position": {
+              "x": 4149.904914269569,
+              "y": 510.77667745010496
+            },
+            "data": {
+              "kind": "rebar.mirror",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_xy_0k72wxd6",
+            "type": "nodeCard",
+            "position": {
+              "x": 3831.9035077733015,
+              "y": 483.0670113238741
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 0
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "point_xy_lee02pdh",
+            "type": "nodeCard",
+            "position": {
+              "x": 3835.86203150562,
+              "y": 634.8104210627571
+            },
+            "data": {
+              "kind": "point.xy",
+              "props": {},
+              "values": {
+                "x": 0,
+                "y": 10
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "ref_param_3omfk6ch",
+            "type": "nodeCard",
+            "position": {
+              "x": 3461.5387295727437,
+              "y": 672.6035764663993
+            },
+            "data": {
+              "kind": "ref.param",
+              "props": {
+                "targetItemId": "construction",
+                "paramKey": "P1_a96a"
+              },
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "math_arith_io49nrk5",
+            "type": "nodeCard",
+            "position": {
+              "x": 3520.9165855575243,
+              "y": 821.04821642835
+            },
+            "data": {
+              "kind": "math.arith",
+              "props": {
+                "op": "×"
+              },
+              "values": {
+                "a": 0,
+                "b": 0.5
+              },
+              "itemId": "g_ktyhrdyb"
+            }
+          },
+          {
+            "id": "rebar_group_qlbbzlxx",
+            "type": "nodeCard",
+            "position": {
+              "x": 4496.363393218517,
+              "y": 408.7427706209587
+            },
+            "data": {
+              "kind": "rebar.group",
+              "props": {},
+              "values": {},
+              "itemId": "g_ktyhrdyb"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_ji1a8lry1w",
+            "source": "point_xy_tiofl4k8",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_sm5o8h3e",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_p2l64n2hrn",
+            "source": "vector_xy_0r1avaq4",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_sm5o8h3e",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_nmodz0hvcu",
+            "source": "ref_rebarGroup_j80otn2c",
+            "sourceHandle": "rebars",
+            "target": "geom_rayFirstHit_sm5o8h3e",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_8c2no1n7r3",
+            "source": "geom_rayFirstHit_sm5o8h3e",
+            "sourceHandle": "point",
+            "target": "point_addVector_5qfpoml1",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_b3vmsc1tre",
+            "source": "vector_xy_5flejxl9",
+            "sourceHandle": "vector",
+            "target": "point_addVector_5qfpoml1",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_boocs965h9",
+            "source": "point_addVector_5qfpoml1",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_tpkj2onc",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_fv48085elu",
+            "source": "vector_xy_unjumkmf",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_tpkj2onc",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_z18451h5cx",
+            "source": "ref_rebarGroup_f3vyqjlu",
+            "sourceHandle": "rebars",
+            "target": "geom_rayFirstHit_tpkj2onc",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_66fn780xmv",
+            "source": "ref_param_u9rs4t88",
+            "sourceHandle": "value",
+            "target": "vector_xy_bvavpgjz",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_sw28crbqci",
+            "source": "ref_param_p2oja9t2",
+            "sourceHandle": "value",
+            "target": "vector_xy_bvavpgjz",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_7sdi6t745p",
+            "source": "vector_xy_bvavpgjz",
+            "sourceHandle": "vector",
+            "target": "vector_setLength_75jvmxw2",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_ndu2bshn52",
+            "source": "vector_xy_ew0sjth6",
+            "sourceHandle": "vector",
+            "target": "vector_setLength_eeu0vejq",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_ctm62t7upo",
+            "source": "vector_setLength_75jvmxw2",
+            "sourceHandle": "vector",
+            "target": "vector_dot_2zyckd6p",
+            "targetHandle": "a"
+          },
+          {
+            "id": "e_fhw1zz7bo2",
+            "source": "vector_setLength_eeu0vejq",
+            "sourceHandle": "vector",
+            "target": "vector_dot_2zyckd6p",
+            "targetHandle": "b"
+          },
+          {
+            "id": "e_9dqhpo4ijs",
+            "source": "math_arith_wjo4mlye",
+            "sourceHandle": "result",
+            "target": "math_arith_jbuzcxru",
+            "targetHandle": "a"
+          },
+          {
+            "id": "e_vqnthserzb",
+            "source": "vector_dot_2zyckd6p",
+            "sourceHandle": "result",
+            "target": "math_arith_jbuzcxru",
+            "targetHandle": "b"
+          },
+          {
+            "id": "e_3icymszzpk",
+            "source": "vector_xy_o1xdkslx",
+            "sourceHandle": "vector",
+            "target": "vector_setLength_d271wclr",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_51tnnp4g1f",
+            "source": "math_arith_jbuzcxru",
+            "sourceHandle": "result",
+            "target": "vector_setLength_d271wclr",
+            "targetHandle": "length"
+          },
+          {
+            "id": "e_x2qm2yot2v",
+            "source": "geom_rayFirstHit_tpkj2onc",
+            "sourceHandle": "point",
+            "target": "point_addVector_fxwejl5t",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_bxmcy8b3up",
+            "source": "vector_setLength_d271wclr",
+            "sourceHandle": "vector",
+            "target": "point_addVector_fxwejl5t",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_n5uhbtw1wg",
+            "source": "ref_param_p2oja9t2",
+            "sourceHandle": "value",
+            "target": "vector_xy_r4z8krs3",
+            "targetHandle": "y"
+          },
+          {
+            "id": "e_3y978tns6i",
+            "source": "ref_param_u9rs4t88",
+            "sourceHandle": "value",
+            "target": "math_arith_8x13e5fl",
+            "targetHandle": "b"
+          },
+          {
+            "id": "e_qsz9xyky06",
+            "source": "math_arith_8x13e5fl",
+            "sourceHandle": "result",
+            "target": "vector_xy_r4z8krs3",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_82yw8c2lfh",
+            "source": "vector_xy_r4z8krs3",
+            "sourceHandle": "vector",
+            "target": "vector_setLength_37l4wblc",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_3v0bo2ehqz",
+            "source": "vector_setLength_37l4wblc",
+            "sourceHandle": "vector",
+            "target": "point_addVector_9aycp47b",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_tfe0g1l5xk",
+            "source": "point_addVector_fxwejl5t",
+            "sourceHandle": "point",
+            "target": "point_addVector_9aycp47b",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_ehiqq56jh4",
+            "source": "point_addVector_fxwejl5t",
+            "sourceHandle": "point",
+            "target": "rebar_line_osiz4lrc",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_4yxq5bgze3",
+            "source": "point_addVector_9aycp47b",
+            "sourceHandle": "point",
+            "target": "rebar_line_osiz4lrc",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_338gmjoj72",
+            "source": "point_addVector_5qfpoml1",
+            "sourceHandle": "point",
+            "target": "rebar_line_e674zg6n",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_1oxoywlwqf",
+            "source": "point_addVector_fxwejl5t",
+            "sourceHandle": "point",
+            "target": "rebar_line_e674zg6n",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_ao87ibibrv",
+            "source": "rebar_line_osiz4lrc",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_4yz81fen",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_0dh1z7a62n",
+            "source": "rebar_line_e674zg6n",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_4yz81fen",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_uoe17cpww2",
+            "source": "point_addVector_5qfpoml1",
+            "sourceHandle": "point",
+            "target": "point_addVector_8zk779oc",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_z0iey50g9e",
+            "source": "vector_xy_jnc4jji7",
+            "sourceHandle": "vector",
+            "target": "point_addVector_8zk779oc",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_p0oti6p0rb",
+            "source": "point_addVector_8zk779oc",
+            "sourceHandle": "point",
+            "target": "rebar_line_zidlexcb",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_4s9lozpv4n",
+            "source": "point_addVector_5qfpoml1",
+            "sourceHandle": "point",
+            "target": "rebar_line_zidlexcb",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_dvzd863rra",
+            "source": "rebar_line_zidlexcb",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_4yz81fen",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_zdskkdxhzs",
+            "source": "ref_rebarGroup_f3vyqjlu",
+            "sourceHandle": "rebars",
+            "target": "geom_rayFirstHit_m374i9n8",
+            "targetHandle": "geometry"
+          },
+          {
+            "id": "e_7pxgiq3cef",
+            "source": "point_addVector_8zk779oc",
+            "sourceHandle": "point",
+            "target": "geom_rayFirstHit_m374i9n8",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_27qfi2fv0s",
+            "source": "vector_xy_a30mu7bh",
+            "sourceHandle": "vector",
+            "target": "geom_rayFirstHit_m374i9n8",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_cfb8k0gqwq",
+            "source": "geom_rayFirstHit_m374i9n8",
+            "sourceHandle": "point",
+            "target": "point_addVector_h9hvrfek",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_o7i45u50cw",
+            "source": "vector_xy_yn1rlx0n",
+            "sourceHandle": "vector",
+            "target": "point_addVector_h9hvrfek",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_odqpcxb2da",
+            "source": "point_addVector_8zk779oc",
+            "sourceHandle": "point",
+            "target": "rebar_line_otvdxeod",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_zmq86casun",
+            "source": "point_addVector_h9hvrfek",
+            "sourceHandle": "point",
+            "target": "rebar_line_otvdxeod",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_fv877ecmux",
+            "source": "rebar_line_otvdxeod",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_4yz81fen",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_kexpvhp0ev",
+            "source": "point_addVector_h9hvrfek",
+            "sourceHandle": "point",
+            "target": "point_addVector_u7u0qocy",
+            "targetHandle": "point"
+          },
+          {
+            "id": "e_0pg2nbuufh",
+            "source": "vector_xy_qf61si6b",
+            "sourceHandle": "vector",
+            "target": "point_addVector_u7u0qocy",
+            "targetHandle": "vector"
+          },
+          {
+            "id": "e_nw1mrl3zg9",
+            "source": "point_addVector_h9hvrfek",
+            "sourceHandle": "point",
+            "target": "rebar_line_qncwcqjl",
+            "targetHandle": "p1"
+          },
+          {
+            "id": "e_ojujw51ajp",
+            "source": "point_addVector_u7u0qocy",
+            "sourceHandle": "point",
+            "target": "rebar_line_qncwcqjl",
+            "targetHandle": "p0"
+          },
+          {
+            "id": "e_k25e3egcuc",
+            "source": "rebar_line_qncwcqjl",
+            "sourceHandle": "rebar",
+            "target": "rebar_group_4yz81fen",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_u3empay1ra",
+            "source": "ref_param_3omfk6ch",
+            "sourceHandle": "value",
+            "target": "math_arith_io49nrk5",
+            "targetHandle": "a"
+          },
+          {
+            "id": "e_9ppmsw7yx0",
+            "source": "math_arith_io49nrk5",
+            "sourceHandle": "result",
+            "target": "point_xy_lee02pdh",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_f6wk83qf8k",
+            "source": "math_arith_io49nrk5",
+            "sourceHandle": "result",
+            "target": "point_xy_0k72wxd6",
+            "targetHandle": "x"
+          },
+          {
+            "id": "e_iyn4dhvami",
+            "source": "point_xy_0k72wxd6",
+            "sourceHandle": "point",
+            "target": "rebar_mirror_hbbz0i8m",
+            "targetHandle": "axisP0"
+          },
+          {
+            "id": "e_xa89ah4yuj",
+            "source": "point_xy_lee02pdh",
+            "sourceHandle": "point",
+            "target": "rebar_mirror_hbbz0i8m",
+            "targetHandle": "axisP1"
+          },
+          {
+            "id": "e_3dg8852jj9",
+            "source": "rebar_group_4yz81fen",
+            "sourceHandle": "rebars",
+            "target": "rebar_mirror_hbbz0i8m",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_qcs62qh3dp",
+            "source": "rebar_group_4yz81fen",
+            "sourceHandle": "rebars",
+            "target": "rebar_group_qlbbzlxx",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_kuufugzd37",
+            "source": "rebar_mirror_hbbz0i8m",
+            "sourceHandle": "rebars",
+            "target": "rebar_group_qlbbzlxx",
+            "targetHandle": "rebars"
+          },
+          {
+            "id": "e_kzh3n7fzkg",
+            "source": "rebar_group_qlbbzlxx",
+            "sourceHandle": "rebars",
+            "target": "out_h0w2pr",
+            "targetHandle": "rebars"
+          }
+        ]
+      }
+    }
+  ]
+}

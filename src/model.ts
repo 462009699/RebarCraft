@@ -1,0 +1,145 @@
+import type { Edge, Node } from '@xyflow/react';
+
+export type Vec2 = { x: number; y: number };
+export type Vector = Vec2;
+
+export type LineCurve = { kind: 'line'; p0: Vec2; p1: Vec2 };
+export type ArcCurve = {
+  kind: 'arc';
+  center: Vec2;
+  radius: number;
+  start: number;
+  sweep: number;
+};
+export type Curve = LineCurve | ArcCurve;
+
+export interface Chain {
+  curves: Curve[];
+  closed: boolean;
+}
+
+export interface Loop {
+  curves: Curve[];
+}
+
+export interface Rebar {
+  id: string;
+  chain: Chain;
+  diameter: number;
+  sourceNodeId?: string;
+  index?: number;
+}
+
+export interface Construction {
+  outer: Loop;
+}
+
+export interface PointList {
+  points: Vec2[];
+}
+
+export type Geometry = Construction | Loop | Chain | Curve | Rebar | Rebar[];
+
+export type ValueType =
+  | 'number'
+  | 'point'
+  | 'vector'
+  | 'curve'
+  | 'chain'
+  | 'loop'
+  | 'pointList'
+  | 'rebar'
+  | 'rebarList'
+  | 'construction'
+  | 'geometry'
+  | 'boolean'
+  | 'text'
+  | 'any';
+
+export interface PortDef {
+  name: string;
+  label: string;
+  type: ValueType;
+  variadic?: boolean;
+  default?: unknown;
+}
+
+export type NodeCategory = '输入' | '几何' | '构造线' | '钢筋' | '引用' | '输出';
+
+export interface NodeDef {
+  kind: string;
+  label: string;
+  category: NodeCategory;
+  inputs: PortDef[];
+  outputs: PortDef[];
+  defaultProps?: Record<string, unknown>;
+  defaultValues?: Record<string, unknown>;
+  evaluate: (
+    inputs: Record<string, any>,
+    node: GraphNode,
+    ctx: EvalContext,
+  ) => Record<string, any>;
+}
+
+export type GraphNodeData = {
+  kind: string;
+  props: Record<string, any>;
+  values: Record<string, any>;
+  itemId: string;
+};
+
+export type GraphNode = Node<GraphNodeData>;
+export type GraphEdge = Edge;
+
+export interface Item {
+  id: string;
+  kind: 'construction' | 'rebar';
+  name: string;
+  color?: string;
+  visible: boolean;
+  graph: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+  };
+}
+
+export type Severity = 'error' | 'warning';
+
+export interface Issue {
+  id: string;
+  severity: Severity;
+  code: string;
+  message: string;
+  itemId: string;
+  nodeId?: string;
+  rebarId?: string;
+}
+
+export interface ItemResult {
+  itemId: string;
+  construction?: Construction;
+  rebars?: Rebar[];
+  issues: Issue[];
+  valid: boolean;
+  evaluated: boolean;
+}
+
+export interface EvalContext {
+  item: Item;
+  items: Item[];
+  results: Record<string, ItemResult>;
+  construction?: Construction;
+  issue: (severity: Severity, code: string, message: string, nodeId?: string) => void;
+}
+
+export class NodeError extends Error {
+  code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export const EPS = 1e-3;
+export const CLOSE_TOL = 0.01;

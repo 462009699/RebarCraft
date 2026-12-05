@@ -1,0 +1,57 @@
+import { useEffect } from 'react';
+import { CanvasView } from './components/CanvasView';
+import { GraphEditor } from './components/GraphEditor';
+import { Inspector } from './components/Inspector';
+import { ObjectList } from './components/ObjectList';
+import { StatusBar } from './components/StatusBar';
+import { TopBar } from './components/TopBar';
+import { saveState, useAppStore } from './store';
+
+export default function App() {
+  const items = useAppStore((s) => s.items);
+  const selectedItemId = useAppStore((s) => s.selectedItemId);
+  const view = useAppStore((s) => s.view);
+  const selectedItem = items.find((i) => i.id === selectedItemId);
+
+  useEffect(() => {
+    saveState(useAppStore.getState().items, useAppStore.getState().evaluationMode);
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.items !== previous.items || state.evaluationMode !== previous.evaluationMode) {
+        saveState(state.items, state.evaluationMode);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        const state = useAppStore.getState();
+        if (state.evaluationMode === 'manual') {
+          e.preventDefault();
+          state.runAll();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <div className="app">
+      <TopBar />
+      <div className="workspace">
+        <ObjectList />
+        <main className="center-panel">
+          {view === 'graph' && selectedItem ? (
+            <GraphEditor item={selectedItem} />
+          ) : (
+            <CanvasView />
+          )}
+        </main>
+        <Inspector />
+      </div>
+      <StatusBar />
+    </div>
+  );
+}

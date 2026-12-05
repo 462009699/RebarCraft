@@ -1,0 +1,710 @@
+import {
+  NodeError,
+  type Chain,
+  type Construction,
+  type Curve,
+  type EvalContext,
+  type GraphNode,
+  type Loop,
+  type NodeDef,
+  type Rebar,
+  type Vec2,
+  type ValueType,
+} from './model';
+import {
+  arcCount,
+  arcFrom3Points,
+  chainLength,
+  curveLength,
+  dist,
+  flattenGeometry,
+  intersectGeometries,
+  isChainContinuous,
+  isLoopClosed,
+  loopSelfIntersects,
+  mirrorChain,
+  normalizeLoop,
+  offsetLoop,
+  orderCurves,
+  parseNum,
+  parsePoint,
+  rayFirstHit,
+  rectLoop,
+  translateChain,
+} from './geometry';
+
+const asList = <T>(value: T | T[] | undefined | null): T[] => {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
+};
+
+const numberInput = (inputs: Record<string, any>, name: string, label: string): number =>
+  parseNum(inputs[name], label);
+
+const pointInput = (inputs: Record<string, any>, name: string, label: string): Vec2 =>
+  parsePoint(inputs[name], label);
+
+const vectorInput = (inputs: Record<string, any>, name: string, label: string): Vec2 => {
+  const v = inputs[name] as Vec2 | undefined;
+  if (!v || typeof v !== 'object' || !Number.isFinite(v.x) || !Number.isFinite(v.y)) {
+    throw new Error(`${label} 缺少向量输入`);
+  }
+  return { x: v.x, y: v.y };
+};
+
+const curveInput = (inputs: Record<string, any>, name: string, label: string): Curve => {
+  const c = inputs[name] as Curve | undefined;
+  if (!c || (c.kind !== 'line' && c.kind !== 'arc')) throw new Error(`${label} 缺少曲线输入`);
+  return c;
+};
+
+const loopInput = (inputs: Record<string, any>, name: string, label: string): Loop => {
+  const l = inputs[name] as Loop | undefined;
+  if (!l || !Array.isArray(l.curves)) throw new Error(`${label} 缺少闭合轮廓输入`);
+  return l;
+};
+
+const rebarListInput = (inputs: Record<string, any>, name: string, label: string): Rebar[] => {
+  const v = inputs[name] as Rebar | Rebar[] | undefined;
+  if (!v) throw new Error(`${label} 缺少钢筋输入`);
+  return asList(v);
+};
+
+const paramValue = (node: GraphNode): number => {
+  const v = parseNum(node.data.props.value, '参数值');
+  return v;
+};
+
+const allParamNodes = (nodes: GraphNode[]) =>
+  nodes.filter((n) => n.data.kind === 'param.number');
+
+const NODE_LIST: NodeDef[] = [
+  {
+    kind: 'param.number',
+    label: '数值参数',
+    category: '输入',
+    inputs: [],
+    outputs: [{ name: 'value', label: '数值', type: 'number' }],
+    defaultProps: {
+      key: '',
+      label: '参数',
+      value: 100,
+      unit: 'mm',
+      min: 0,
+      max: 10000,
+      step: 1,
+      exposed: true,
+    },
+    evaluate: (_inputs, node) => ({ value: paramValue(node) }),
+  },
+  {
+    kind: 'math.arith',
+    label: '数值运算',
+    category: '输入',
+    inputs: [
+      { name: 'a', label: 'A', type: 'number', default: 0 },
+      { name: 'b', label: 'B', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'result', label: '结果', type: 'number' }],
+    defaultProps: { op: '+' },
+    evaluate: (inputs, node) => {
+      const a = numberInput(inputs, 'a', 'A');
+      const b = numberInput(inputs, 'b', 'B');
+      const op = String(node.data.props.op ?? '+');
+      let result = 0;
+      if (op === '+') result = a + b;
+      else if (op === '-') result = a - b;
+      else if (op === '×') result = a * b;
+      else if (op === '÷') {
+        if (Math.abs(b) < 1e-12) throw new Error('除数不能为 0');
+        result = a / b;
+      } else throw new Error(`未知运算：${op}`);
+      return { result };
+    },
+  },
+  {
+    kind: 'point.xy',
+    label: '点',
+    category: '输入',
+    inputs: [
+      { name: 'x', label: 'X', type: 'number', default: 0 },
+      { name: 'y', label: 'Y', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'point', label: '点', type: 'point' }],
+    evaluate: (inputs) => ({
+      point: {
+        x: numberInput(inputs, 'x', 'X'),
+        y: numberInput(inputs, 'y', 'Y'),
+      },
+    }),
+  },
+  {
+    kind: 'vector.xy',
+    label: '向量',
+    category: '输入',
+    inputs: [
+      { name: 'x', label: 'X', type: 'number', default: 1 },
+      { name: 'y', label: 'Y', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'vector', label: '向量', type: 'vector' }],
+    evaluate: (inputs) => ({
+      vector: {
+        x: numberInput(inputs, 'x', 'X'),
+        y: numberInput(inputs, 'y', 'Y'),
+      },
+    }),
+  },
+  {
+    kind: 'curve.line',
+    label: '直线',
+    category: '几何',
+    inputs: [
+      { name: 'p0', label: '起点', type: 'point' },
+      { name: 'p1', label: '终点', type: 'point' },
+    ],
+    outputs: [{ name: 'curve', label: '直线', type: 'curve' }],
+    evaluate: (inputs) => {
+      const p0 = pointInput(inputs, 'p0', '起点');
+      const p1 = pointInput(inputs, 'p1', '终点');
+      if (dist(p0, p1) < 1e-6) throw new Error('直线长度为零');
+      return { curve: { kind: 'line', p0, p1 } };
+    },
+  },
+  {
+    kind: 'curve.arc3p',
+    label: '三点圆弧',
+    category: '几何',
+    inputs: [
+      { name: 'p0', label: '起点', type: 'point' },
+      { name: 'p1', label: '弧上点', type: 'point' },
+      { name: 'p2', label: '终点', type: 'point' },
+    ],
+    outputs: [{ name: 'curve', label: '圆弧', type: 'curve' }],
+    evaluate: (inputs) => ({
+      curve: arcFrom3Points(
+        pointInput(inputs, 'p0', '起点'),
+        pointInput(inputs, 'p1', '弧上点'),
+        pointInput(inputs, 'p2', '终点'),
+      ),
+    }),
+  },
+  {
+    kind: 'curve.join',
+    label: '多段线',
+    category: '几何',
+    inputs: [{ name: 'curves', label: '曲线', type: 'curve', variadic: true }],
+    outputs: [{ name: 'chain', label: '链', type: 'chain' }],
+    evaluate: (inputs) => {
+      const curves = asList(inputs.curves as Curve | Curve[] | undefined);
+      if (!curves.length) throw new Error('至少需要一条曲线');
+      const ordered = orderCurves(curves);
+      const chain: Chain = { curves: ordered, closed: false };
+      if (!isChainContinuous(chain, 0.05)) throw new Error('曲线首尾不连续');
+      return { chain };
+    },
+  },
+  {
+    kind: 'point.addVector',
+    label: '点加向量',
+    category: '几何',
+    inputs: [
+      { name: 'point', label: '点', type: 'point' },
+      { name: 'vector', label: '向量', type: 'vector' },
+    ],
+    outputs: [{ name: 'point', label: '新点', type: 'point' }],
+    evaluate: (inputs) => {
+      const p = pointInput(inputs, 'point', '点');
+      const v = vectorInput(inputs, 'vector', '向量');
+      return { point: { x: p.x + v.x, y: p.y + v.y } };
+    },
+  },
+  {
+    kind: 'vector.add',
+    label: '向量相加',
+    category: '几何',
+    inputs: [
+      { name: 'a', label: '向量 A', type: 'vector' },
+      { name: 'b', label: '向量 B', type: 'vector' },
+    ],
+    outputs: [{ name: 'vector', label: '和向量', type: 'vector' }],
+    evaluate: (inputs) => {
+      const a = vectorInput(inputs, 'a', '向量 A');
+      const b = vectorInput(inputs, 'b', '向量 B');
+      return { vector: { x: a.x + b.x, y: a.y + b.y } };
+    },
+  },
+  {
+    kind: 'vector.dot',
+    label: '向量点乘',
+    category: '几何',
+    inputs: [
+      { name: 'a', label: '向量 A', type: 'vector' },
+      { name: 'b', label: '向量 B', type: 'vector' },
+    ],
+    outputs: [{ name: 'result', label: '点积', type: 'number' }],
+    evaluate: (inputs) => {
+      const a = vectorInput(inputs, 'a', '向量 A');
+      const b = vectorInput(inputs, 'b', '向量 B');
+      return { result: a.x * b.x + a.y * b.y };
+    },
+  },
+  {
+    kind: 'vector.scale',
+    label: '向量乘数值',
+    category: '几何',
+    inputs: [
+      { name: 'vector', label: '向量', type: 'vector' },
+      { name: 'factor', label: '倍数', type: 'number', default: 2 },
+    ],
+    outputs: [{ name: 'vector', label: '缩放后', type: 'vector' }],
+    evaluate: (inputs) => {
+      const v = vectorInput(inputs, 'vector', '向量');
+      const k = numberInput(inputs, 'factor', '倍数');
+      return { vector: { x: v.x * k, y: v.y * k } };
+    },
+  },
+  {
+    kind: 'vector.rotate',
+    label: '向量旋转',
+    category: '几何',
+    inputs: [
+      { name: 'vector', label: '向量', type: 'vector' },
+      { name: 'angle', label: '角度(°)', type: 'number', default: 90 },
+    ],
+    outputs: [{ name: 'vector', label: '旋转后', type: 'vector' }],
+    evaluate: (inputs) => {
+      const v = vectorInput(inputs, 'vector', '向量');
+      const deg = numberInput(inputs, 'angle', '旋转角');
+      const rad = (deg * Math.PI) / 180;
+      const c = Math.cos(rad);
+      const s = Math.sin(rad);
+      return { vector: { x: v.x * c - v.y * s, y: v.x * s + v.y * c } };
+    },
+  },
+  {
+    kind: 'vector.setLength',
+    label: '调整向量长度',
+    category: '几何',
+    inputs: [
+      { name: 'vector', label: '向量', type: 'vector' },
+      { name: 'length', label: '目标长度', type: 'number', default: 100 },
+    ],
+    outputs: [{ name: 'vector', label: '调整后', type: 'vector' }],
+    evaluate: (inputs) => {
+      const v = vectorInput(inputs, 'vector', '向量');
+      const target = numberInput(inputs, 'length', '目标长度');
+      if (target < 0) throw new Error('目标长度不能为负数');
+      const current = Math.hypot(v.x, v.y);
+      if (current < 1e-9) {
+        if (target < 1e-9) return { vector: { x: 0, y: 0 } };
+        throw new Error('零向量没有方向，无法调整长度');
+      }
+      const k = target / current;
+      return { vector: { x: v.x * k, y: v.y * k } };
+    },
+  },
+  {
+    kind: 'contour.rect',
+    label: '矩形轮廓',
+    category: '几何',
+    inputs: [
+      { name: 'center', label: '中心', type: 'point' },
+      { name: 'width', label: '宽', type: 'number', default: 1200 },
+      { name: 'height', label: '高', type: 'number', default: 800 },
+    ],
+    outputs: [{ name: 'loop', label: '轮廓', type: 'loop' }],
+    evaluate: (inputs) => ({
+      loop: rectLoop(
+        pointInput(inputs, 'center', '中心'),
+        numberInput(inputs, 'width', '宽'),
+        numberInput(inputs, 'height', '高'),
+      ),
+    }),
+  },
+  {
+    kind: 'contour.closed',
+    label: '闭合轮廓',
+    category: '几何',
+    inputs: [{ name: 'curves', label: '曲线', type: 'curve', variadic: true }],
+    outputs: [{ name: 'loop', label: '轮廓', type: 'loop' }],
+    evaluate: (inputs) => {
+      const curves = asList(inputs.curves as Curve | Curve[] | undefined);
+      if (!curves.length) throw new Error('至少需要一条曲线');
+      const ordered = orderCurves(curves);
+      const loop: Loop = { curves: ordered };
+      if (!isLoopClosed(loop, 0.05)) throw new Error('轮廓未闭合');
+      if (arcCount(loop) > 1) throw new Error('轮廓最多允许 1 段圆弧');
+      if (loopSelfIntersects(loop)) throw new Error('轮廓存在自交');
+      for (const c of loop.curves) {
+        if (curveLength(c) < 1e-6) throw new Error('存在零长度边');
+      }
+      // 用户可能顺时针连线；内部统一为逆时针，方向本身不是错误
+      return { loop: normalizeLoop(loop) };
+    },
+  },
+  {
+    kind: 'contour.offset',
+    label: '轮廓内偏移',
+    category: '钢筋',
+    inputs: [
+      { name: 'contour', label: '轮廓', type: 'loop' },
+      { name: 'distance', label: '距离', type: 'number', default: 40 },
+    ],
+    outputs: [{ name: 'loop', label: '偏移轮廓', type: 'loop' }],
+    evaluate: (inputs) => ({
+      loop: offsetLoop(
+        loopInput(inputs, 'contour', '轮廓'),
+        numberInput(inputs, 'distance', '偏移距离'),
+      ),
+    }),
+  },
+  {
+    kind: 'output.construction',
+    label: '构造线输出',
+    category: '输出',
+    inputs: [{ name: 'outer', label: '外轮廓', type: 'loop' }],
+    outputs: [{ name: 'construction', label: '构造线', type: 'construction' }],
+    evaluate: (inputs) => {
+      const outer = normalizeLoop(loopInput(inputs, 'outer', '外轮廓'));
+      const construction: Construction = { outer };
+      return { construction };
+    },
+  },
+  {
+    kind: 'ref.construction',
+    label: '构造线引用',
+    category: '引用',
+    inputs: [],
+    outputs: [
+      { name: 'outer', label: '外轮廓', type: 'loop' },
+      { name: 'construction', label: '构造线', type: 'construction' },
+    ],
+    evaluate: (_inputs, _node, ctx) => {
+      if (!ctx.construction) throw new NodeError('G06', '构造线尚未生成或无效');
+      return { outer: ctx.construction.outer, construction: ctx.construction };
+    },
+  },
+  {
+    kind: 'ref.param',
+    label: '参数引用',
+    category: '引用',
+    inputs: [],
+    outputs: [{ name: 'value', label: '数值', type: 'number' }],
+    defaultProps: { targetItemId: '', paramKey: '' },
+    evaluate: (_inputs, node, ctx) => {
+      const targetId = String(node.data.props.targetItemId ?? '');
+      const paramKey = String(node.data.props.paramKey ?? '');
+      const targetIndex = ctx.items.findIndex((i) => i.id === targetId);
+      const currentIndex = ctx.items.findIndex((i) => i.id === ctx.item.id);
+      if (targetIndex < 0) throw new NodeError('G06', '引用的对象不存在');
+      if (targetIndex >= currentIndex) throw new NodeError('G07', '只能引用列表中更靠前的对象');
+      const target = ctx.items[targetIndex];
+      const paramNode = allParamNodes(target.graph.nodes).find(
+        (n) => String(n.data.props.key ?? '') === paramKey,
+      );
+      if (!paramNode || paramNode.data.props.exposed === false) {
+        throw new NodeError('G08', '引用的参数不存在或未暴露');
+      }
+      return { value: paramValue(paramNode) };
+    },
+  },
+  {
+    kind: 'ref.rebarGroup',
+    label: '钢筋组引用',
+    category: '引用',
+    inputs: [],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    defaultProps: { targetItemId: '' },
+    evaluate: (_inputs, node, ctx) => {
+      const targetId = String(node.data.props.targetItemId ?? '');
+      const targetIndex = ctx.items.findIndex((i) => i.id === targetId);
+      const currentIndex = ctx.items.findIndex((i) => i.id === ctx.item.id);
+      if (targetIndex < 0) throw new NodeError('G06', '引用的钢筋组不存在');
+      if (targetIndex >= currentIndex) throw new NodeError('G07', '只能引用列表中更靠前的对象');
+      const target = ctx.items[targetIndex];
+      if (target.kind !== 'rebar') throw new NodeError('G06', '引用目标不是钢筋组');
+      const result = ctx.results[targetId];
+      if (!result || !result.rebars) throw new NodeError('G06', '前序钢筋组尚未生成有效结果');
+      if (!result.valid) throw new NodeError('G06', '前序钢筋组存在错误，不能作为引用输入');
+      return { rebars: result.rebars };
+    },
+  },
+  {
+    kind: 'geom.intersect',
+    label: '求交',
+    category: '引用',
+    inputs: [
+      { name: 'a', label: '几何 A', type: 'geometry' },
+      { name: 'b', label: '几何 B', type: 'geometry' },
+    ],
+    outputs: [
+      { name: 'points', label: '交点', type: 'pointList' },
+      { name: 'count', label: '数量', type: 'number' },
+    ],
+    evaluate: (inputs, node, ctx) => {
+      const a = inputs.a as any;
+      const b = inputs.b as any;
+      if (!a || !b) throw new Error('求交需要两个几何输入');
+      const points = intersectGeometries(a, b);
+      if (!points.length) {
+        ctx.issue('warning', 'G09', '两组几何没有交点', node.id);
+      }
+      return { points: { points }, count: points.length };
+    },
+  },
+  {
+    kind: 'geom.rayFirstHit',
+    label: '沿向量投影',
+    category: '几何',
+    inputs: [
+      { name: 'point', label: '起点', type: 'point' },
+      { name: 'vector', label: '方向', type: 'vector' },
+      { name: 'geometry', label: '几何体', type: 'geometry' },
+    ],
+    outputs: [{ name: 'point', label: '首个交点', type: 'point' }],
+    evaluate: (inputs) => {
+      const origin = pointInput(inputs, 'point', '起点');
+      const direction = vectorInput(inputs, 'vector', '方向');
+      const target = inputs.geometry as any;
+      if (!target) throw new Error('缺少几何体输入');
+      const curves = flattenGeometry(target);
+      if (!curves.length) throw new Error('几何体没有可求交的曲线');
+      const hit = rayFirstHit(origin, direction, curves);
+      if (!hit) throw new Error('沿该方向没有与几何体相交');
+      return { point: hit.point };
+    },
+  },
+  {
+    kind: 'point.listAt',
+    label: '列表中取点',
+    category: '引用',
+    inputs: [
+      { name: 'points', label: '点列表', type: 'pointList' },
+      { name: 'index', label: '索引', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'point', label: '点', type: 'point' }],
+    evaluate: (inputs) => {
+      const list = inputs.points as { points: Vec2[] } | undefined;
+      if (!list || !Array.isArray(list.points)) throw new Error('缺少点列表');
+      const index = Math.floor(numberInput(inputs, 'index', '索引'));
+      if (index < 0 || index >= list.points.length) {
+        throw new Error(`点索引越界：${index}，共 ${list.points.length} 个点`);
+      }
+      return { point: list.points[index] };
+    },
+  },
+  {
+    kind: 'rebar.line',
+    label: '直筋',
+    category: '钢筋',
+    inputs: [
+      { name: 'p0', label: '起点', type: 'point' },
+      { name: 'p1', label: '终点', type: 'point' },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+    ],
+    outputs: [{ name: 'rebar', label: '钢筋', type: 'rebar' }],
+    evaluate: (inputs, node) => {
+      const p0 = pointInput(inputs, 'p0', '起点');
+      const p1 = pointInput(inputs, 'p1', '终点');
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
+      if (dist(p0, p1) < 1e-6) throw new Error('钢筋长度为零');
+      const rebar: Rebar = {
+        id: '',
+        chain: { curves: [{ kind: 'line', p0, p1 }], closed: false },
+        diameter,
+        sourceNodeId: node.id,
+      };
+      return { rebar };
+    },
+  },
+  {
+    kind: 'rebar.arc3p',
+    label: '圆弧筋',
+    category: '钢筋',
+    inputs: [
+      { name: 'p0', label: '起点', type: 'point' },
+      { name: 'p1', label: '弧上点', type: 'point' },
+      { name: 'p2', label: '终点', type: 'point' },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+    ],
+    outputs: [{ name: 'rebar', label: '钢筋', type: 'rebar' }],
+    evaluate: (inputs, node) => {
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
+      const arc = arcFrom3Points(
+        pointInput(inputs, 'p0', '起点'),
+        pointInput(inputs, 'p1', '弧上点'),
+        pointInput(inputs, 'p2', '终点'),
+      );
+      const rebar: Rebar = {
+        id: '',
+        chain: { curves: [arc], closed: false },
+        diameter,
+        sourceNodeId: node.id,
+      };
+      return { rebar };
+    },
+  },
+  {
+    kind: 'rebar.chain',
+    label: '钢筋路径',
+    category: '钢筋',
+    inputs: [
+      { name: 'path', label: '路径', type: 'chain' },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+      { name: 'closed', label: '闭合', type: 'boolean', default: false },
+    ],
+    outputs: [{ name: 'rebar', label: '钢筋', type: 'rebar' }],
+    evaluate: (inputs, node) => {
+      const path = inputs.path as Chain | Loop | undefined;
+      if (!path || !Array.isArray((path as any).curves)) throw new Error('缺少路径输入');
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
+      const pathClosed = Boolean((path as any).closed);
+      const closed = pathClosed || Boolean(inputs.closed);
+      const chain: Chain = {
+        curves: (path as any).curves as Curve[],
+        closed,
+      };
+      if (closed && !isChainContinuous({ ...chain, closed: true }, 0.05)) {
+        throw new Error('闭合钢筋路径首尾不接');
+      }
+      if (!isChainContinuous(chain, 0.05)) throw new Error('钢筋路径不连续');
+      if (chainLength(chain) < 1e-6) throw new Error('钢筋长度为零');
+      const rebar: Rebar = { id: '', chain, diameter, sourceNodeId: node.id };
+      return { rebar };
+    },
+  },
+  {
+    kind: 'rebar.group',
+    label: '钢筋组',
+    category: '钢筋',
+    inputs: [{ name: 'rebars', label: '钢筋', type: 'rebarList', variadic: true }],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    evaluate: (inputs) => {
+      const raw = asList(inputs.rebars as Rebar | Rebar[] | undefined);
+      const rebars = raw.flatMap((r) => (Array.isArray(r) ? r : [r]));
+      return { rebars };
+    },
+  },
+  {
+    kind: 'rebar.array',
+    label: '线性阵列',
+    category: '钢筋',
+    inputs: [
+      { name: 'rebars', label: '钢筋', type: 'rebarList' },
+      { name: 'dx', label: 'X 间距', type: 'number', default: 100 },
+      { name: 'dy', label: 'Y 间距', type: 'number', default: 0 },
+      { name: 'count', label: '数量', type: 'number', default: 2 },
+    ],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    evaluate: (inputs) => {
+      const source = rebarListInput(inputs, 'rebars', '钢筋');
+      const dx = numberInput(inputs, 'dx', 'X 间距');
+      const dy = numberInput(inputs, 'dy', 'Y 间距');
+      const count = Math.floor(numberInput(inputs, 'count', '数量'));
+      if (count < 1) throw new Error('阵列数量至少为 1');
+      const out: Rebar[] = [];
+      for (let k = 0; k < count; k++) {
+        const offset = { x: dx * k, y: dy * k };
+        for (const r of source) {
+          out.push({
+            ...r,
+            id: '',
+            chain: translateChain(r.chain, offset),
+            index: out.length,
+          });
+        }
+      }
+      return { rebars: out };
+    },
+  },
+  {
+    kind: 'rebar.mirror',
+    label: '镜像',
+    category: '钢筋',
+    inputs: [
+      { name: 'rebars', label: '钢筋', type: 'rebarList' },
+      { name: 'axisP0', label: '轴线起点', type: 'point' },
+      { name: 'axisP1', label: '轴线终点', type: 'point' },
+    ],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    evaluate: (inputs) => {
+      const source = rebarListInput(inputs, 'rebars', '钢筋');
+      const a = pointInput(inputs, 'axisP0', '轴线起点');
+      const b = pointInput(inputs, 'axisP1', '轴线终点');
+      if (dist(a, b) < 1e-6) throw new Error('镜像轴线长度为零');
+      return {
+        rebars: source.map((r, i) => ({
+          ...r,
+          id: '',
+          chain: mirrorChain(r.chain, a, b),
+          index: i,
+        })),
+      };
+    },
+  },
+  {
+    kind: 'output.rebar',
+    label: '钢筋组输出',
+    category: '输出',
+    inputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    outputs: [{ name: 'result', label: '结果', type: 'rebarList' }],
+    evaluate: (inputs, node, ctx) => {
+      const source = rebarListInput(inputs, 'rebars', '钢筋');
+      const rebars = source.map((r, i) => ({
+        ...r,
+        id: `${ctx.item.id}:${node.id}:${i}`,
+        index: i,
+        sourceNodeId: r.sourceNodeId ?? node.id,
+      }));
+      return { result: rebars };
+    },
+  },
+];
+
+export const NODE_DEFS: Record<string, NodeDef> = Object.fromEntries(
+  NODE_LIST.map((d) => [d.kind, d]),
+);
+
+export function getNodeDef(kind: string): NodeDef | undefined {
+  return NODE_DEFS[kind];
+}
+
+export function canConnect(sourceType: ValueType, targetType: ValueType): boolean {
+  if (sourceType === 'any' || targetType === 'any') return true;
+  if (sourceType === targetType) return true;
+  if (sourceType === 'loop' && targetType === 'chain') return true;
+  if (sourceType === 'rebar' && targetType === 'rebarList') return true;
+  if (
+    targetType === 'geometry' &&
+    ['construction', 'loop', 'chain', 'curve', 'rebar', 'rebarList'].includes(sourceType)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function nodesForItem(kind: 'construction' | 'rebar'): NodeDef[] {
+  return NODE_LIST.filter((def) => {
+    if (def.kind === 'output.construction') return kind === 'construction';
+    if (def.kind === 'output.rebar') return kind === 'rebar';
+    if (kind === 'construction') {
+      return def.category === '输入' || def.category === '几何';
+    }
+    return def.category !== '构造线';
+  });
+}
+
+export function defaultValuesFor(def: NodeDef): Record<string, any> {
+  const values: Record<string, any> = {};
+  for (const p of def.inputs) {
+    if (p.default !== undefined) values[p.name] = p.default;
+  }
+  return { ...values, ...(def.defaultValues ?? {}) };
+}
+
+export function defaultPropsFor(def: NodeDef): Record<string, any> {
+  return { ...(def.defaultProps ?? {}) };
+}

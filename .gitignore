@@ -1,0 +1,5 @@
+.trae/rules/
+.screenshots/
+node_modules/
+.vscode/
+
