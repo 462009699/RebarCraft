@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
@@ -10,7 +10,7 @@ import {
 } from '@xyflow/react';
 import type { GraphNode, Item, NodeCategory } from '../model';
 import { canConnect, getNodeDef, getNodeInputs, nodesForItem } from '../nodes';
-import { useAppStore } from '../store';
+import { useAppStore, type GraphSnapshot } from '../store';
 import { NodeCard } from './NodeCard';
 
 const nodeTypes: NodeTypes = { nodeCard: NodeCard };
@@ -40,10 +40,74 @@ export function GraphEditor({ item }: { item: Item }) {
   const onEdgesChange = useAppStore((s) => s.onEdgesChange);
   const onConnect = useAppStore((s) => s.onConnect);
   const selectNode = useAppStore((s) => s.selectNode);
-  const selectedNodeId = useAppStore((s) => s.selectedNodeId);
+  const canUndo = useAppStore((s) => (s.history[item.id]?.past.length ?? 0) > 0);
+  const canRedo = useAppStore((s) => (s.history[item.id]?.future.length ?? 0) > 0);
   const rf = useReactFlow();
   const wrapRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    snapshot: GraphSnapshot;
+    positions: Map<string, { x: number; y: number }>;
+  } | null>(null);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const isEditable = (el: Element | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      return (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable
+      );
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditable(document.activeElement)) return;
+      if (e.altKey) return;
+      const state = useAppStore.getState();
+      if (!e.ctrlKey && !e.metaKey) {
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          const count = state.deleteSelection(item.id);
+          if (count > 0) {
+            e.preventDefault();
+            state.setNotice(`已删除 ${count} 个元素`);
+          }
+        }
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        const ok = e.shiftKey ? state.redo() : state.undo();
+        if (ok) {
+          e.preventDefault();
+          state.setNotice(e.shiftKey ? '已重做' : '已撤销');
+        }
+        return;
+      }
+      if (key === 'y') {
+        if (state.redo()) {
+          e.preventDefault();
+          state.setNotice('已重做');
+        }
+        return;
+      }
+      if (key === 'c') {
+        const count = state.copySelection(item.id);
+        if (count > 0) {
+          e.preventDefault();
+          state.setNotice(`已复制 ${count} 个节点`);
+        }
+        return;
+      }
+      if (key === 'v') {
+        if (!state.clipboard?.nodes.length) return;
+        const count = state.clipboard.nodes.length;
+        e.preventDefault();
+        if (state.pasteClipboard(item.id)) state.setNotice(`已粘贴 ${count} 个节点`);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [item.id]);
 
   const defs = useMemo(() => nodesForItem(item.kind), [item.kind]);
   const filtered = defs.filter(
@@ -59,9 +123,7 @@ export function GraphEditor({ item }: { item: Item }) {
     return [...map.entries()];
   }, [filtered]);
 
-  const nodes = item.graph.nodes.map((n) =>
-    Boolean(n.selected) === (n.id === selectedNodeId) ? n : { ...n, selected: n.id === selectedNodeId },
-  );
+  const nodes = item.graph.nodes;
 
   const add = (kind: string) => {
     const rect = wrapRef.current?.getBoundingClientRect();
@@ -136,10 +198,34 @@ export function GraphEditor({ item }: { item: Item }) {
       <div className="graph-canvas">
         <div className="graph-toolbar">
           <span className="graph-title">{item.name} · 节点图</span>
-          <span className="graph-hint">拖拽端口连线 · 点击节点库添加 · Delete 删除</span>
-          <button className="ghost-button" onClick={() => rf.fitView({ padding: 0.2 })}>
-            适应
-          </button>
+          <span className="graph-hint">
+            拖拽端口连线 · Delete 删除 · Ctrl+C/V 复制粘贴 · Ctrl+Z 撤销
+          </span>
+          <div className="graph-actions">
+            <button
+              className="ghost-button"
+              disabled={!canUndo}
+              title="撤销 (Ctrl+Z)"
+              onClick={() => {
+                if (useAppStore.getState().undo()) useAppStore.getState().setNotice('已撤销');
+              }}
+            >
+              撤销
+            </button>
+            <button
+              className="ghost-button"
+              disabled={!canRedo}
+              title="重做 (Ctrl+Shift+Z)"
+              onClick={() => {
+                if (useAppStore.getState().redo()) useAppStore.getState().setNotice('已重做');
+              }}
+            >
+              重做
+            </button>
+            <button className="ghost-button" onClick={() => rf.fitView({ padding: 0.2 })}>
+              适应
+            </button>
+          </div>
         </div>
         <ReactFlow
           key={item.id}
@@ -149,14 +235,41 @@ export function GraphEditor({ item }: { item: Item }) {
           onNodesChange={(changes) => onNodesChange(item.id, changes)}
           onEdgesChange={(changes) => onEdgesChange(item.id, changes)}
           onConnect={(conn) => onConnect(item.id, conn)}
-          onNodeClick={(_e, node) => selectNode(node.id)}
+          onNodeClick={(e, node) => {
+            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+              useAppStore.setState({ selectedNodeId: node.id, view: 'graph' });
+            } else {
+              selectNode(node.id);
+            }
+          }}
           onPaneClick={() => selectNode(null)}
+          onNodeDragStart={(_e, _node, dragged) => {
+            const current = useAppStore.getState().items.find((i) => i.id === item.id);
+            if (!current) return;
+            dragRef.current = {
+              snapshot: current.graph,
+              positions: new Map(
+                dragged.map((n) => [n.id, { x: n.position.x, y: n.position.y }]),
+              ),
+            };
+          }}
+          onNodeDragStop={(_e, _node, dragged) => {
+            const pending = dragRef.current;
+            dragRef.current = null;
+            if (!pending) return;
+            const moved = dragged.some((n) => {
+              const start = pending.positions.get(n.id);
+              return start ? start.x !== n.position.x || start.y !== n.position.y : false;
+            });
+            if (moved) useAppStore.getState().pushHistory(item.id, pending.snapshot);
+          }}
+          multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
           isValidConnection={validateConnection}
           fitView
           fitViewOptions={{ padding: 0.15, minZoom: 0.5, maxZoom: 1 }}
           minZoom={0.2}
           maxZoom={2.2}
-          deleteKeyCode={['Delete', 'Backspace']}
+          deleteKeyCode={null}
           defaultEdgeOptions={{
             type: 'smoothstep',
             style: { stroke: '#64748b', strokeWidth: 1.5 },

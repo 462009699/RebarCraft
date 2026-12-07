@@ -10,6 +10,20 @@ const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f
 
 export type EvalMode = 'auto' | 'manual';
 
+export type GraphSnapshot = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
+export type GraphClipboard = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
+const MAX_HISTORY = 60;
+const COALESCE_MS = 700;
+let lastRecord: { itemId: string; key: string; time: number } | null = null;
+
 export interface AppState {
   items: Item[];
   evaluationMode: EvalMode;
@@ -20,6 +34,10 @@ export interface AppState {
   view: 'canvas' | 'graph';
   fitTick: number;
   notice: string | null;
+
+  history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
+  clipboard: GraphClipboard | null;
+  pasteCount: number;
 
   selectItem: (id: string) => void;
   openGraph: (id: string) => void;
@@ -36,15 +54,22 @@ export interface AppState {
       nodes: GraphNode[];
       edges: GraphEdge[];
     },
-    evaluate?: boolean,
+    options?: { evaluate?: boolean; history?: boolean; coalesceKey?: string },
   ) => void;
   onNodesChange: (itemId: string, changes: NodeChange<GraphNode>[]) => void;
   onEdgesChange: (itemId: string, changes: EdgeChange[]) => void;
   onConnect: (itemId: string, connection: Connection) => void;
   addNode: (itemId: string, kind: string, position: { x: number; y: number }) => void;
   deleteNode: (itemId: string, nodeId: string) => void;
+  deleteSelection: (itemId: string) => number;
   updateNodeProps: (itemId: string, nodeId: string, patch: Record<string, any>) => void;
   updateNodeValues: (itemId: string, nodeId: string, patch: Record<string, any>) => void;
+
+  pushHistory: (itemId: string, snapshot?: GraphSnapshot, coalesceKey?: string) => void;
+  undo: () => boolean;
+  redo: () => boolean;
+  copySelection: (itemId: string) => number;
+  pasteClipboard: (itemId: string, offset?: { x: number; y: number }) => string | null;
 
   addRebarGroup: () => void;
   deleteItem: (id: string) => void;
@@ -331,6 +356,20 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   };
 
+  const applyGraph = (itemId: string, graph: GraphSnapshot) => {
+    const state = get();
+    const items = state.items.map((item) => (item.id === itemId ? { ...item, graph } : item));
+    const selectedNodeId =
+      state.selectedNodeId && graph.nodes.some((n) => n.id === state.selectedNodeId)
+        ? state.selectedNodeId
+        : null;
+    if (state.evaluationMode === 'auto') {
+      set({ items, selectedNodeId, results: evaluateAll(items), dirty: {} });
+    } else {
+      set({ items, selectedNodeId, dirty: computeDirty(items, itemId, state.dirty) });
+    }
+  };
+
   return {
     items: initialItems,
     evaluationMode: initialMode,
@@ -341,12 +380,36 @@ export const useAppStore = create<AppState>((set, get) => {
     view: 'canvas',
     fitTick: 0,
     notice: null,
+    history: {},
+    clipboard: null,
+    pasteCount: 0,
 
     selectItem: (id) =>
       set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' }),
     openGraph: (id) =>
       set({ selectedItemId: id, selectedNodeId: null, view: 'graph' }),
-    selectNode: (nodeId) => set({ selectedNodeId: nodeId, view: nodeId ? 'graph' : get().view }),
+    selectNode: (nodeId) => {
+      const state = get();
+      const items = state.items.map((item) => {
+        if (item.id !== state.selectedItemId) return item;
+        const changed = item.graph.nodes.some(
+          (n) => Boolean(n.selected) !== (nodeId !== null && n.id === nodeId),
+        );
+        if (!changed) return item;
+        return {
+          ...item,
+          graph: {
+            ...item.graph,
+            nodes: item.graph.nodes.map((n) => ({ ...n, selected: n.id === nodeId })),
+          },
+        };
+      });
+      set({
+        items,
+        selectedNodeId: nodeId,
+        view: nodeId ? 'graph' : state.view,
+      });
+    },
     setView: (view) => set({ view }),
     setMode: (mode) => {
       if (mode === 'auto') {
@@ -370,35 +433,43 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    updateGraph: (itemId, updater, evaluate = true) => {
-      const items = get().items.map((item) => {
-        if (item.id !== itemId) return item;
-        return { ...item, graph: pruneGraph(updater(item.graph)) };
+    updateGraph: (itemId, updater, options = {}) => {
+      const { evaluate = true, history = true, coalesceKey } = options;
+      const item = get().items.find((i) => i.id === itemId);
+      if (!item) return;
+      if (history) get().pushHistory(itemId, item.graph, coalesceKey);
+      const items = get().items.map((i) => {
+        if (i.id !== itemId) return i;
+        return { ...i, graph: pruneGraph(updater(i.graph)) };
       });
       commit(items, itemId, evaluate);
     },
 
     onNodesChange: (itemId, changes) => {
-      const needsEval = changes.some((c) => c.type === 'remove');
+      const structural = changes.some((c) => c.type === 'remove');
+      const removedIds = changes.filter((c) => c.type === 'remove').map((c) => c.id);
       get().updateGraph(
         itemId,
         (graph) => ({
           ...graph,
           nodes: applyNodeChanges(changes, graph.nodes),
         }),
-        needsEval,
+        { evaluate: structural, history: structural },
       );
+      if (get().selectedNodeId && removedIds.includes(get().selectedNodeId as string)) {
+        set({ selectedNodeId: null });
+      }
     },
 
     onEdgesChange: (itemId, changes) => {
-      const needsEval = changes.some((c) => c.type === 'remove');
+      const structural = changes.some((c) => c.type === 'remove');
       get().updateGraph(
         itemId,
         (graph) => ({
           ...graph,
           edges: applyEdgeChanges(changes, graph.edges),
         }),
-        needsEval,
+        { evaluate: structural, history: structural },
       );
     },
 
@@ -419,10 +490,21 @@ export const useAppStore = create<AppState>((set, get) => {
 
     addNode: (itemId, kind, position) => {
       const items = get().items;
-      const node = newNode(items, itemId, kind, position);
+      const current = items.find((i) => i.id === itemId);
+      if (current) get().pushHistory(itemId, current.graph);
+      const node = { ...newNode(items, itemId, kind, position), selected: true };
       const next = items.map((item) =>
         item.id === itemId
-          ? { ...item, graph: { ...item.graph, nodes: [...item.graph.nodes, node] } }
+          ? {
+              ...item,
+              graph: {
+                ...item.graph,
+                nodes: [
+                  ...item.graph.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+                  node,
+                ],
+              },
+            }
           : item,
       );
       commit(next, itemId);
@@ -437,26 +519,195 @@ export const useAppStore = create<AppState>((set, get) => {
       if (get().selectedNodeId === nodeId) set({ selectedNodeId: null });
     },
 
-    updateNodeProps: (itemId, nodeId, patch) => {
-      get().updateGraph(itemId, (graph) => ({
-        ...graph,
-        nodes: graph.nodes.map((n) =>
-          n.id === nodeId
-            ? { ...n, data: { ...n.data, props: { ...n.data.props, ...patch } } }
-            : n,
+    deleteSelection: (itemId) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === itemId);
+      if (!item) return 0;
+      const nodeIds = new Set(item.graph.nodes.filter((n) => n.selected).map((n) => n.id));
+      const edgeIds = new Set(item.graph.edges.filter((e) => e.selected).map((e) => e.id));
+      if (!nodeIds.size && !edgeIds.size) return 0;
+      get().pushHistory(itemId, item.graph);
+      const graph: GraphSnapshot = {
+        nodes: item.graph.nodes.filter((n) => !nodeIds.has(n.id)),
+        edges: item.graph.edges.filter(
+          (e) =>
+            !edgeIds.has(e.id) && !nodeIds.has(e.source) && !nodeIds.has(e.target),
         ),
-      }));
+      };
+      const items = state.items.map((i) => (i.id === itemId ? { ...i, graph } : i));
+      commit(items, itemId);
+      const removedCount = item.graph.nodes.length - graph.nodes.length;
+      const remainedSelected =
+        state.selectedNodeId && graph.nodes.some((n) => n.id === state.selectedNodeId)
+          ? state.selectedNodeId
+          : null;
+      set({ selectedNodeId: remainedSelected });
+      return (removedCount || edgeIds.size) as number;
+    },
+
+    updateNodeProps: (itemId, nodeId, patch) => {
+      get().updateGraph(
+        itemId,
+        (graph) => ({
+          ...graph,
+          nodes: graph.nodes.map((n) =>
+            n.id === nodeId
+              ? { ...n, data: { ...n.data, props: { ...n.data.props, ...patch } } }
+              : n,
+          ),
+        }),
+        { coalesceKey: `props:${nodeId}` },
+      );
     },
 
     updateNodeValues: (itemId, nodeId, patch) => {
-      get().updateGraph(itemId, (graph) => ({
-        ...graph,
-        nodes: graph.nodes.map((n) =>
-          n.id === nodeId
-            ? { ...n, data: { ...n.data, values: { ...n.data.values, ...patch } } }
-            : n,
-        ),
+      get().updateGraph(
+        itemId,
+        (graph) => ({
+          ...graph,
+          nodes: graph.nodes.map((n) =>
+            n.id === nodeId
+              ? { ...n, data: { ...n.data, values: { ...n.data.values, ...patch } } }
+              : n,
+          ),
+        }),
+        { coalesceKey: `values:${nodeId}` },
+      );
+    },
+
+    pushHistory: (itemId, snapshot, coalesceKey) => {
+      const item = get().items.find((i) => i.id === itemId);
+      if (!item) return;
+      if (coalesceKey) {
+        const now = Date.now();
+        if (
+          lastRecord &&
+          lastRecord.itemId === itemId &&
+          lastRecord.key === coalesceKey &&
+          now - lastRecord.time < COALESCE_MS
+        ) {
+          lastRecord.time = now;
+          return;
+        }
+        lastRecord = { itemId, key: coalesceKey, time: now };
+      } else {
+        lastRecord = null;
+      }
+      const entry = get().history[itemId] ?? { past: [], future: [] };
+      const past = [...entry.past, snapshot ?? item.graph].slice(-MAX_HISTORY);
+      set({ history: { ...get().history, [itemId]: { past, future: [] } } });
+    },
+
+    undo: () => {
+      const state = get();
+      const itemId = state.selectedItemId;
+      const entry = state.history[itemId];
+      const item = state.items.find((i) => i.id === itemId);
+      if (!entry || !entry.past.length || !item) return false;
+      const target = entry.past[entry.past.length - 1];
+      const past = entry.past.slice(0, -1);
+      const future = [item.graph, ...entry.future].slice(0, MAX_HISTORY);
+      lastRecord = null;
+      set({ history: { ...state.history, [itemId]: { past, future } } });
+      applyGraph(itemId, target);
+      return true;
+    },
+
+    redo: () => {
+      const state = get();
+      const itemId = state.selectedItemId;
+      const entry = state.history[itemId];
+      const item = state.items.find((i) => i.id === itemId);
+      if (!entry || !entry.future.length || !item) return false;
+      const target = entry.future[0];
+      const past = [...entry.past, item.graph].slice(-MAX_HISTORY);
+      const future = entry.future.slice(1);
+      lastRecord = null;
+      set({ history: { ...state.history, [itemId]: { past, future } } });
+      applyGraph(itemId, target);
+      return true;
+    },
+
+    copySelection: (itemId) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === itemId);
+      if (!item) return 0;
+      const selected = item.graph.nodes.filter((n) => n.selected);
+      if (!selected.length) return 0;
+      const ids = new Set(selected.map((n) => n.id));
+      const edges = item.graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+      const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+      set({
+        clipboard: {
+          nodes: clone(selected).map((n) => ({ ...n, selected: false })),
+          edges: clone(edges).map((e) => ({ ...e, selected: false })),
+        },
+        pasteCount: 0,
+      });
+      return selected.length;
+    },
+
+    pasteClipboard: (itemId, offset) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === itemId);
+      const clipboard = state.clipboard;
+      if (!item || !clipboard || !clipboard.nodes.length) return null;
+      const step = 36 * (state.pasteCount + 1);
+      const dx = offset?.x ?? step;
+      const dy = offset?.y ?? step;
+      const usedKeys = new Set(
+        item.graph.nodes
+          .filter((n) => n.data.kind === 'param.number' || n.data.kind === 'param.point')
+          .map((n) => String(n.data.props.key ?? '')),
+      );
+      const idMap = new Map<string, string>();
+      const clonedNodes: GraphNode[] = clipboard.nodes.map((n) => {
+        const id = `${n.data.kind.replace(/\./g, '_')}_${uid().slice(0, 8)}`;
+        idMap.set(n.id, id);
+        const props = { ...n.data.props };
+        if ((n.data.kind === 'param.number' || n.data.kind === 'param.point') && props.key) {
+          const base = `${String(props.key)}_copy`;
+          let key = base;
+          let index = 2;
+          while (usedKeys.has(key)) key = `${base}${index++}`;
+          usedKeys.add(key);
+          props.key = key;
+        }
+        return {
+          id,
+          type: 'nodeCard',
+          position: {
+            x: Number(n.position?.x ?? 0) + dx,
+            y: Number(n.position?.y ?? 0) + dy,
+          },
+          selected: true,
+          data: {
+            kind: n.data.kind,
+            props,
+            values: { ...n.data.values },
+            itemId,
+          },
+        };
+      });
+      const clonedEdges: GraphEdge[] = clipboard.edges.map((e) => ({
+        ...e,
+        id: `e_${uid()}`,
+        source: idMap.get(e.source) as string,
+        target: idMap.get(e.target) as string,
+        selected: false,
       }));
+      const graph: GraphSnapshot = {
+        nodes: [
+          ...item.graph.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+          ...clonedNodes,
+        ],
+        edges: [...item.graph.edges, ...clonedEdges],
+      };
+      get().pushHistory(itemId, item.graph);
+      const items = state.items.map((i) => (i.id === itemId ? { ...i, graph } : i));
+      commit(items, itemId);
+      set({ selectedNodeId: clonedNodes[0]?.id ?? null, pasteCount: state.pasteCount + 1 });
+      return clonedNodes[0]?.id ?? null;
     },
 
     addRebarGroup: () => {
@@ -467,6 +718,7 @@ export const useAppStore = create<AppState>((set, get) => {
         id: `out_${uid().slice(0, 6)}`,
         type: 'nodeCard',
         position: { x: 520, y: 220 },
+        selected: true,
         data: {
           kind: 'output.rebar',
           props: {},
@@ -537,6 +789,9 @@ export const useAppStore = create<AppState>((set, get) => {
         selectedItemId: constructionId(items),
         selectedNodeId: null,
         view: 'canvas',
+        history: {},
+        clipboard: null,
+        pasteCount: 0,
       });
       get().setNotice('已恢复默认工程');
     },
@@ -568,6 +823,7 @@ export const useAppStore = create<AppState>((set, get) => {
           selectedItemId: constructionId(items),
           selectedNodeId: null,
           view: 'canvas',
+          history: {},
         });
         get().setNotice('导入成功');
         return true;

@@ -1061,8 +1061,16 @@ button {
   font-size: 10.5px;
 }
 
-.graph-toolbar .ghost-button {
+.graph-toolbar .graph-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-actions .ghost-button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .graph-canvas > .react-flow {
