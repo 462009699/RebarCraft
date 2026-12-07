@@ -24,7 +24,9 @@ export function ObjectList() {
       other.graph.nodes.some((n) => {
         if (!n.data.kind.startsWith('ref.')) return false;
         if (n.data.kind === 'ref.construction') return item.kind === 'construction';
-        return n.data.props.targetItemId === item.id;
+        if (n.data.props.targetItemId === item.id) return true;
+        const ids = n.data.props.targetItemIds;
+        return Array.isArray(ids) && ids.includes(item.id);
       }),
     ).length;
 

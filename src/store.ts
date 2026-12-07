@@ -243,11 +243,15 @@ function computeDirty(
       const constructionId = items.find((i) => i.kind === 'construction')?.id ?? '';
       const targets = item.graph.nodes
         .filter((n) => n.data.kind.startsWith('ref.'))
-        .map((n) =>
-          n.data.kind === 'ref.construction'
-            ? constructionId
-            : String(n.data.props.targetItemId ?? ''),
-        )
+        .flatMap((n) => {
+          if (n.data.kind === 'ref.construction') return [constructionId];
+          const ids: string[] = [];
+          const single = String(n.data.props.targetItemId ?? '');
+          if (single) ids.push(single);
+          const multi = n.data.props.targetItemIds;
+          if (Array.isArray(multi)) ids.push(...multi.map((id: unknown) => String(id)));
+          return ids;
+        })
         .filter(Boolean);
       if (targets.some((t) => dirty[t])) {
         dirty[item.id] = true;
@@ -342,6 +346,17 @@ function newNode(
     const currentIndex = items.findIndex((i) => i.id === itemId);
     const candidates = items.slice(0, Math.max(0, currentIndex)).filter((i) => i.kind === 'rebar');
     if (candidates.length) props.targetItemId = candidates[candidates.length - 1].id;
+  }
+
+  if (kind === 'ref.rebarGroups') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'ref.rebarGroups').length
+      : 0;
+    props.label = `多重引用 ${count + 1}`;
+    const currentIndex = items.findIndex((i) => i.id === itemId);
+    const candidates = items.slice(0, Math.max(0, currentIndex)).filter((i) => i.kind === 'rebar');
+    props.targetItemIds = candidates.length ? [candidates[candidates.length - 1].id] : [];
   }
 
   return {
@@ -792,9 +807,12 @@ export const useAppStore = create<AppState>((set, get) => {
       const dependents = get().items.filter(
         (item) =>
           item.id !== id &&
-          item.graph.nodes.some(
-            (n) => n.data.kind.startsWith('ref.') && n.data.props.targetItemId === id,
-          ),
+          item.graph.nodes.some((n) => {
+            if (!n.data.kind.startsWith('ref.')) return false;
+            if (n.data.props.targetItemId === id) return true;
+            const ids = n.data.props.targetItemIds;
+            return Array.isArray(ids) && ids.includes(id);
+          }),
       );
       if (dependents.length) {
         const ok = window.confirm(
@@ -910,6 +928,15 @@ export const useAppStore = create<AppState>((set, get) => {
               props.targetItemId = '';
               unboundRefs++;
             }
+          } else if (n.data?.kind === 'ref.rebarGroups') {
+            const ids = Array.isArray(props.targetItemIds)
+              ? props.targetItemIds.map((id: unknown) => String(id))
+              : [];
+            const validIds = ids.filter((id: string) =>
+              existing.some((i) => i.id === id && i.kind === 'rebar'),
+            );
+            if (validIds.length !== ids.length) unboundRefs += ids.length - validIds.length;
+            props.targetItemIds = validIds;
           } else if (n.data?.kind === 'ref.param') {
             const targetId = String(props.targetItemId ?? '');
             const paramKey = String(props.paramKey ?? '');

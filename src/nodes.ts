@@ -545,6 +545,37 @@ const NODE_LIST: NodeDef[] = [
     },
   },
   {
+    kind: 'ref.rebarGroups',
+    label: '多重钢筋组引用',
+    category: '引用',
+    inputs: [],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    defaultProps: { label: '', targetItemIds: [] },
+    evaluate: (_inputs, node, ctx) => {
+      const raw = node.data.props.targetItemIds;
+      const ids = Array.isArray(raw) ? raw.map((id) => String(id)).filter(Boolean) : [];
+      if (!ids.length) throw new NodeError('G06', '未选择任何前序钢筋组');
+      const currentIndex = ctx.items.findIndex((i) => i.id === ctx.item.id);
+      const merged: Rebar[] = [];
+      for (const id of ids) {
+        const targetIndex = ctx.items.findIndex((i) => i.id === id);
+        if (targetIndex < 0) throw new NodeError('G06', '引用的钢筋组不存在');
+        if (targetIndex >= currentIndex) throw new NodeError('G07', '只能引用列表中更靠前的对象');
+        const target = ctx.items[targetIndex];
+        if (target.kind !== 'rebar') throw new NodeError('G06', '引用目标不是钢筋组');
+        const result = ctx.results[id];
+        if (!result || !result.rebars) {
+          throw new NodeError('G06', `前序钢筋组「${target.name}」尚未生成有效结果`);
+        }
+        if (!result.valid) {
+          throw new NodeError('G06', `前序钢筋组「${target.name}」存在错误，不能作为引用输入`);
+        }
+        merged.push(...result.rebars);
+      }
+      return { rebars: merged };
+    },
+  },
+  {
     kind: 'geom.intersect',
     label: '求交',
     category: '引用',

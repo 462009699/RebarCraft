@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { GraphNode, Item } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
 import { exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
@@ -8,6 +9,84 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div className="stat">
       <span>{label}</span>
       <strong>{value}</strong>
+    </div>
+  );
+}
+
+function MultiSelect({
+  options,
+  value,
+  onChange,
+  placeholder,
+}: {
+  options: Array<{ id: string; label: string }>;
+  value: string[];
+  onChange: (ids: string[]) => void;
+  placeholder: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const selected = options.filter((o) => value.includes(o.id));
+  const summary =
+    selected.length === 0
+      ? placeholder
+      : selected.length === 1
+        ? selected[0].label
+        : `${selected.length} 个：${selected.map((o) => o.label).join('、')}`;
+
+  return (
+    <div className="multi-select" ref={rootRef}>
+      <button
+        type="button"
+        className={`multi-select-trigger ${open ? 'is-open' : ''}`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className={selected.length ? 'multi-select-value' : 'multi-select-placeholder'}>
+          {summary}
+        </span>
+        <span className="multi-select-caret">▾</span>
+      </button>
+      {open ? (
+        <div className="multi-select-popover">
+          {options.length ? (
+            options.map((o) => (
+              <label className="multi-select-option" key={o.id}>
+                <input
+                  type="checkbox"
+                  checked={value.includes(o.id)}
+                  onChange={() =>
+                    onChange(
+                      value.includes(o.id)
+                        ? value.filter((id) => id !== o.id)
+                        : [...value, o.id],
+                    )
+                  }
+                />
+                <span>{o.label}</span>
+              </label>
+            ))
+          ) : (
+            <div className="multi-select-empty">没有可引用的前序钢筋组</div>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -243,6 +322,40 @@ function ItemInspector({ item }: { item: Item }) {
                       </option>
                     ))}
                   </select>
+                </div>
+              );
+            }
+
+            if (node.data.kind === 'ref.rebarGroups') {
+              const ids = Array.isArray(node.data.props.targetItemIds)
+                ? node.data.props.targetItemIds.map((id: unknown) => String(id))
+                : [];
+              const validIds = ids.filter((id: string) =>
+                rebarTargets.some((t) => t.id === id),
+              );
+              return (
+                <div
+                  className={`ref-card ${!validIds.length ? 'is-unbound' : ''}`}
+                  key={node.id}
+                >
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">{displayLabel}</span>
+                    <button
+                      className="icon-button"
+                      onClick={() => selectNode(node.id)}
+                      title="定位到节点图（可多选前序钢筋组）"
+                    >
+                      ↗
+                    </button>
+                  </div>
+                  <MultiSelect
+                    options={rebarTargets.map((t) => ({ id: t.id, label: t.name }))}
+                    value={validIds}
+                    onChange={(next) =>
+                      updateNodeProps(item.id, node.id, { targetItemIds: next })
+                    }
+                    placeholder="未选择钢筋组"
+                  />
                 </div>
               );
             }
@@ -573,6 +686,34 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
             </select>
           </div>
           <div className="muted">自定义显示名后，保存为模板复用时在属性栏即可一键下拉重新绑定。</div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'ref.rebarGroups' ? (
+        <div className="section">
+          <div className="section-title">引用设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：顶筋 + 底筋"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>前序钢筋组（可多选）</label>
+            <MultiSelect
+              options={rebarTargets.map((i) => ({ id: i.id, label: i.name }))}
+              value={
+                Array.isArray(node.data.props.targetItemIds)
+                  ? node.data.props.targetItemIds.map((id: unknown) => String(id))
+                  : []
+              }
+              onChange={(ids) => updateNodeProps(item.id, node.id, { targetItemIds: ids })}
+              placeholder="未选择"
+            />
+          </div>
+          <div className="muted">按勾选顺序合并各钢筋组的钢筋列表，仅可选择列表中更靠前的钢筋组。</div>
         </div>
       ) : null}
 

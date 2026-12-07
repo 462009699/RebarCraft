@@ -36,6 +36,13 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
   const targetParam = targetItem?.graph.nodes.find(
     (n) => n.data.kind === 'param.number' && n.data.props.key === data.props.paramKey,
   );
+  const multiTargetIds =
+    data.kind === 'ref.rebarGroups' && Array.isArray(data.props.targetItemIds)
+      ? data.props.targetItemIds.map((id: unknown) => String(id))
+      : [];
+  const multiTargetNames = multiTargetIds
+    .map((id: string) => items.find((i) => i.id === id)?.name)
+    .filter((name: string | undefined): name is string => Boolean(name));
 
   const renderInline = (port: PortDef) => {
     if (port.variadic) {
@@ -240,6 +247,15 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
             <span className="node-ref-alias">{String(data.props.label)} · </span>
           ) : null}
           {targetItem ? targetItem.name : '未选择钢筋组'}
+        </div>
+      ) : null}
+
+      {data.kind === 'ref.rebarGroups' ? (
+        <div className="node-extra node-ref">
+          {String(data.props.label ?? '').trim() ? (
+            <span className="node-ref-alias">{String(data.props.label)} · </span>
+          ) : null}
+          {multiTargetNames.length ? multiTargetNames.join('、') : '未选择钢筋组'}
         </div>
       ) : null}
 
