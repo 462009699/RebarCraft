@@ -1634,6 +1634,10 @@ button {
   border-color: var(--accent) !important;
 }
 
+.port-dot.type-numberList {
+  border-color: #a3e635 !important;
+}
+
 .port-dot.type-point {
   border-color: #a78bfa !important;
 }

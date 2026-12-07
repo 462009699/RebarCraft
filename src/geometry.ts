@@ -468,6 +468,52 @@ export function intersectGeometries(a: Geometry, b: Geometry): Vec2[] {
   return dedupePoints(out);
 }
 
+/**
+ * 用一条无限长的轴向直线（axis='x' 表示竖直线 x=value，axis='y' 表示水平线 y=value）
+ * 与闭合轮廓求交，返回轮廓内部被截出的若干段弦。
+ */
+export function loopChords(
+  loop: Loop,
+  axis: 'x' | 'y',
+  value: number,
+): Array<{ p0: Vec2; p1: Vec2 }> {
+  const box = bboxOfLoop(loop);
+  if (!box) return [];
+  const margin = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1000) + 100;
+  const line: LineCurve =
+    axis === 'x'
+      ? {
+          kind: 'line',
+          p0: { x: value, y: box.minY - margin },
+          p1: { x: value, y: box.maxY + margin },
+        }
+      : {
+          kind: 'line',
+          p0: { x: box.minX - margin, y: value },
+          p1: { x: box.maxX + margin, y: value },
+        };
+  const hits: Vec2[] = [];
+  for (const c of loop.curves) {
+    for (const p of intersectCurvesExtended(line, c)) {
+      if (pointOnCurve(p, c, 1e-4)) hits.push(p);
+    }
+  }
+  const sorted = dedupePoints(hits, 1e-4).sort((a, b) =>
+    axis === 'x' ? a.y - b.y : a.x - b.x,
+  );
+  const poly = sampleLoop(loop);
+  const out: Array<{ p0: Vec2; p1: Vec2 }> = [];
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (dist(a, b) < 1e-6) continue;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (!pointInPolygon(mid, poly)) continue;
+    out.push({ p0: a, p1: b });
+  }
+  return out;
+}
+
 export interface RayProjectionOptions {
   clearance?: number;
   clearanceMode?: RayClearanceMode;

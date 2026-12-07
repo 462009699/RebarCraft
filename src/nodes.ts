@@ -26,6 +26,7 @@ import {
   intersectGeometries,
   isChainContinuous,
   isLoopClosed,
+  loopChords,
   loopSelfIntersects,
   mirrorChain,
   normalizeLoop,
@@ -73,6 +74,19 @@ const rebarListInput = (inputs: Record<string, any>, name: string, label: string
   const v = inputs[name] as Rebar | Rebar[] | undefined;
   if (!v) throw new Error(`${label} 缺少钢筋输入`);
   return asList(v);
+};
+
+const numberListInput = (
+  inputs: Record<string, any>,
+  name: string,
+  label: string,
+): number[] => {
+  const v = inputs[name];
+  if (v === undefined || v === null) throw new Error(`${label} 缺少数组输入`);
+  const list = Array.isArray(v) ? v : [v];
+  const nums = list.map((item) => parseNum(item, label));
+  if (!nums.length) throw new Error(`${label} 为空`);
+  return nums;
 };
 
 const paramValue = (node: GraphNode): number => {
@@ -185,6 +199,77 @@ const NODE_LIST: NodeDef[] = [
       }
       const expression = String(node.data.props?.expression ?? '');
       return { result: evaluateMathExpression(expression, vars) };
+    },
+  },
+  {
+    kind: 'array.divide',
+    label: '定距等分数组',
+    category: '输入',
+    inputs: [
+      { name: 'min', label: '最小值', type: 'number', default: 0 },
+      { name: 'max', label: '最大值', type: 'number', default: 1000 },
+      { name: 'spacing', label: '间距', type: 'number', default: 100 },
+    ],
+    outputs: [{ name: 'values', label: '数组', type: 'numberList' }],
+    evaluate: (inputs, node, ctx) => {
+      const min = numberInput(inputs, 'min', '最小值');
+      const max = numberInput(inputs, 'max', '最大值');
+      const spacing = numberInput(inputs, 'spacing', '间距');
+      if (spacing <= 0) throw new Error('间距必须大于 0');
+      const lo = Math.min(min, max);
+      const hi = Math.max(min, max);
+      if (hi - lo <= 1e-9) throw new Error('最大值与最小值相同');
+      const values: number[] = [];
+      for (let value = lo + spacing; value < hi - 1e-9; value += spacing) {
+        values.push(Number(value.toFixed(6)));
+      }
+      if (!values.length) {
+        ctx.issue('warning', 'A01', '间距大于区间，未生成中间值', node.id);
+      }
+      return { values };
+    },
+  },
+  {
+    kind: 'array.divideByCount',
+    label: '定数等分数组',
+    category: '输入',
+    inputs: [
+      { name: 'min', label: '最小值', type: 'number', default: 0 },
+      { name: 'max', label: '最大值', type: 'number', default: 1000 },
+      { name: 'segments', label: '等分段数', type: 'number', default: 5 },
+    ],
+    outputs: [{ name: 'values', label: '数组', type: 'numberList' }],
+    evaluate: (inputs) => {
+      const min = numberInput(inputs, 'min', '最小值');
+      const max = numberInput(inputs, 'max', '最大值');
+      const segments = Math.floor(numberInput(inputs, 'segments', '等分段数'));
+      if (segments < 2) throw new Error('等分段数至少为 2');
+      const lo = Math.min(min, max);
+      const hi = Math.max(min, max);
+      if (hi - lo <= 1e-9) throw new Error('最大值与最小值相同');
+      const step = (hi - lo) / segments;
+      const values: number[] = [];
+      for (let i = 1; i < segments; i++) {
+        values.push(Number((lo + step * i).toFixed(6)));
+      }
+      return { values };
+    },
+  },
+  {
+    kind: 'array.combine',
+    label: '数组合并',
+    category: '输入',
+    inputs: [{ name: 'items', label: '数组/数值', type: 'numberList', variadic: true }],
+    outputs: [{ name: 'values', label: '数组', type: 'numberList' }],
+    evaluate: (inputs) => {
+      const raw = inputs.items;
+      const list =
+        raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw : [raw];
+      const values = list
+        .flatMap((item) => (Array.isArray(item) ? item : [item]))
+        .map((item) => Number(item))
+        .filter((n) => Number.isFinite(n));
+      return { values };
     },
   },
   {
@@ -809,6 +894,64 @@ const NODE_LIST: NodeDef[] = [
     },
   },
   {
+    kind: 'rebar.meshLongitudinal',
+    label: '纵向钢筋',
+    category: '钢筋',
+    inputs: [
+      { name: 'xs', label: 'X 坐标组', type: 'numberList' },
+      { name: 'contour', label: '轮廓', type: 'loop' },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+    ],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    evaluate: (inputs, node) => {
+      const xs = numberListInput(inputs, 'xs', 'X 坐标组');
+      const contour = loopInput(inputs, 'contour', '轮廓');
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
+      const rebars: Rebar[] = [];
+      for (const x of xs) {
+        for (const seg of loopChords(contour, 'x', x)) {
+          rebars.push({
+            id: '',
+            chain: { curves: [{ kind: 'line', p0: seg.p0, p1: seg.p1 }], closed: false },
+            diameter,
+            sourceNodeId: node.id,
+          });
+        }
+      }
+      return { rebars };
+    },
+  },
+  {
+    kind: 'rebar.meshTransverse',
+    label: '横向钢筋',
+    category: '钢筋',
+    inputs: [
+      { name: 'ys', label: 'Y 坐标组', type: 'numberList' },
+      { name: 'contour', label: '轮廓', type: 'loop' },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+    ],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    evaluate: (inputs, node) => {
+      const ys = numberListInput(inputs, 'ys', 'Y 坐标组');
+      const contour = loopInput(inputs, 'contour', '轮廓');
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
+      const rebars: Rebar[] = [];
+      for (const y of ys) {
+        for (const seg of loopChords(contour, 'y', y)) {
+          rebars.push({
+            id: '',
+            chain: { curves: [{ kind: 'line', p0: seg.p0, p1: seg.p1 }], closed: false },
+            diameter,
+            sourceNodeId: node.id,
+          });
+        }
+      }
+      return { rebars };
+    },
+  },
+  {
     kind: 'rebar.mirror',
     label: '镜像',
     category: '钢筋',
@@ -868,6 +1011,7 @@ export function canConnect(sourceType: ValueType, targetType: ValueType): boolea
   if (sourceType === 'any' || targetType === 'any') return true;
   if (sourceType === targetType) return true;
   if (sourceType === 'loop' && targetType === 'chain') return true;
+  if (sourceType === 'number' && targetType === 'numberList') return true;
   if (sourceType === 'rebar' && targetType === 'rebarList') return true;
   if (
     targetType === 'geometry' &&

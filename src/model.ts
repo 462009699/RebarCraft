@@ -59,6 +59,7 @@ export type Geometry =
 
 export type ValueType =
   | 'number'
+  | 'numberList'
   | 'point'
   | 'vector'
   | 'curve'
