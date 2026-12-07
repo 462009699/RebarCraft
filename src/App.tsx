@@ -11,7 +11,19 @@ export default function App() {
   const items = useAppStore((s) => s.items);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const view = useAppStore((s) => s.view);
+  const resolvedTheme = useAppStore((s) => s.resolvedTheme);
   const selectedItem = items.find((i) => i.id === selectedItemId);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => useAppStore.getState().syncSystemTheme();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     saveState(useAppStore.getState().items, useAppStore.getState().evaluationMode);

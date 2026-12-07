@@ -9,6 +9,29 @@ const STORAGE_KEY = 'rebar-node-proto-v4';
 const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f472b6'];
 
 export type EvalMode = 'auto' | 'manual';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type ResolvedTheme = 'dark' | 'light';
+
+const THEME_KEY = 'rebar-node-theme';
+
+function systemTheme(): ResolvedTheme {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'dark';
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+
+function resolveTheme(mode: ThemeMode): ResolvedTheme {
+  return mode === 'system' ? systemTheme() : mode;
+}
+
+function loadThemeMode(): ThemeMode {
+  try {
+    const raw = localStorage.getItem(THEME_KEY);
+    if (raw === 'dark' || raw === 'light' || raw === 'system') return raw;
+  } catch {
+    // localStorage 不可用时使用默认值
+  }
+  return 'system';
+}
 
 export type GraphSnapshot = {
   nodes: GraphNode[];
@@ -27,6 +50,8 @@ let lastRecord: { itemId: string; key: string; time: number } | null = null;
 export interface AppState {
   items: Item[];
   evaluationMode: EvalMode;
+  themeMode: ThemeMode;
+  resolvedTheme: ResolvedTheme;
   results: Record<string, ItemResult>;
   dirty: Record<string, boolean>;
   selectedItemId: string;
@@ -44,6 +69,8 @@ export interface AppState {
   selectNode: (nodeId: string | null) => void;
   setView: (view: 'canvas' | 'graph') => void;
   setMode: (mode: EvalMode) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  syncSystemTheme: () => void;
   runAll: () => void;
   requestFit: () => void;
   setNotice: (message: string | null) => void;
@@ -339,6 +366,7 @@ const defaultState = {
 };
 const initialItems = saved?.items ?? defaultState.items;
 const initialMode: EvalMode = saved?.evaluationMode ?? defaultState.evaluationMode;
+const initialThemeMode = loadThemeMode();
 const initialConstructionId =
   initialItems.find((i) => i.kind === 'construction')?.id ?? initialItems[0]?.id ?? '';
 
@@ -373,6 +401,8 @@ export const useAppStore = create<AppState>((set, get) => {
   return {
     items: initialItems,
     evaluationMode: initialMode,
+    themeMode: initialThemeMode,
+    resolvedTheme: resolveTheme(initialThemeMode),
     results: evaluateAll(initialItems),
     dirty: {},
     selectedItemId: initialConstructionId,
@@ -417,6 +447,19 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ evaluationMode: 'auto', results, dirty: {} });
       } else {
         set({ evaluationMode: 'manual' });
+      }
+    },
+    setThemeMode: (mode) => {
+      try {
+        localStorage.setItem(THEME_KEY, mode);
+      } catch {
+        // localStorage 不可用时仅当前会话生效
+      }
+      set({ themeMode: mode, resolvedTheme: resolveTheme(mode) });
+    },
+    syncSystemTheme: () => {
+      if (get().themeMode === 'system') {
+        set({ resolvedTheme: systemTheme() });
       }
     },
     runAll: () => {

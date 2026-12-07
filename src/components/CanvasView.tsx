@@ -27,6 +27,31 @@ export function CanvasView() {
   const dirty = useAppStore((s) => s.dirty);
   const runAll = useAppStore((s) => s.runAll);
   const fitTick = useAppStore((s) => s.fitTick);
+  const resolvedTheme = useAppStore((s) => s.resolvedTheme);
+  const canvasColors =
+    resolvedTheme === 'light'
+      ? {
+          gridMajor: '#d9e1ea',
+          gridMinor: '#e8edf3',
+          axis: '#b3bfcd',
+          origin: '#8a97a6',
+          pointFill: '#ffffff',
+          pointFillActive: '#0f172a',
+          label: '#64748b',
+          labelActive: '#0f172a',
+          empty: '#94a3b8',
+        }
+      : {
+          gridMajor: '#2d3644',
+          gridMinor: '#1d242e',
+          axis: '#38475c',
+          origin: '#64748b',
+          pointFill: '#0b0e12',
+          pointFillActive: '#f8fafc',
+          label: '#94a3b8',
+          labelActive: '#f1f5f9',
+          empty: '#64748b',
+        };
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -315,7 +340,7 @@ export function CanvasView() {
                 x2={p.x}
                 y1={0}
                 y2={size.h}
-                stroke={major ? '#2d3644' : '#1d242e'}
+                stroke={major ? canvasColors.gridMajor : canvasColors.gridMinor}
                 strokeWidth={major ? 1.2 : 0.8}
               />
             );
@@ -329,7 +354,7 @@ export function CanvasView() {
                 x2={size.w}
                 y1={p.y}
                 y2={p.y}
-                stroke={major ? '#2d3644' : '#1d242e'}
+                stroke={major ? canvasColors.gridMajor : canvasColors.gridMinor}
                 strokeWidth={major ? 1.2 : 0.8}
               />
             );
@@ -338,9 +363,9 @@ export function CanvasView() {
             const o = toScreen({ x: 0, y: 0 }, view);
             return (
               <g>
-                <line x1={o.x} x2={o.x} y1={0} y2={size.h} stroke="#38475c" strokeWidth={1.2} />
-                <line x1={0} x2={size.w} y1={o.y} y2={o.y} stroke="#38475c" strokeWidth={1.2} />
-                <circle cx={o.x} cy={o.y} r={3} fill="#64748b" />
+                <line x1={o.x} x2={o.x} y1={0} y2={size.h} stroke={canvasColors.axis} strokeWidth={1.2} />
+                <line x1={0} x2={size.w} y1={o.y} y2={o.y} stroke={canvasColors.axis} strokeWidth={1.2} />
+                <circle cx={o.x} cy={o.y} r={3} fill={canvasColors.origin} />
               </g>
             );
           })()}
@@ -436,7 +461,7 @@ export function CanvasView() {
               />
               <circle
                 r={r}
-                fill={isDragging ? '#f8fafc' : '#0b0e12'}
+                fill={isDragging ? canvasColors.pointFillActive : canvasColors.pointFill}
                 stroke={cp.color}
                 strokeWidth={active ? 2.2 : 1.6}
               />
@@ -445,7 +470,7 @@ export function CanvasView() {
                 x={10}
                 y={-9}
                 className="control-point-label"
-                fill={active ? '#f1f5f9' : '#94a3b8'}
+                fill={active ? canvasColors.labelActive : canvasColors.label}
               >
                 {active ? coordText : cp.label}
               </text>
@@ -455,7 +480,7 @@ export function CanvasView() {
         })}
 
         {!constructionPath && !groups.some((g) => results[g.id]?.rebars?.length) && !controlPoints.length ? (
-          <text x={size.w / 2} y={size.h / 2} textAnchor="middle" fill="#64748b" fontSize={14}>
+          <text x={size.w / 2} y={size.h / 2} textAnchor="middle" fill={canvasColors.empty} fontSize={14}>
             还没有可显示的几何结果
           </text>
         ) : null}

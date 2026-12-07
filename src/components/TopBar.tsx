@@ -1,5 +1,58 @@
 import { useRef } from 'react';
-import { buildExport, useAppStore } from '../store';
+import { buildExport, useAppStore, type ThemeMode } from '../store';
+
+const THEME_CYCLE: ThemeMode[] = ['dark', 'light', 'system'];
+const THEME_LABEL: Record<ThemeMode, string> = {
+  dark: '深色',
+  light: '浅色',
+  system: '跟随系统',
+};
+
+function ThemeIcon({ mode }: { mode: ThemeMode }) {
+  if (mode === 'dark') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M20.5 14.8A8.6 8.6 0 1 1 9.2 3.5a7 7 0 0 0 11.3 11.3z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+  if (mode === 'light') {
+    return (
+      <svg
+        width="15"
+        height="15"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="4.2" />
+        <path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="4.5" width="18" height="12" rx="2" />
+      <path d="M8.5 20.5h7M12 16.5v4" />
+    </svg>
+  );
+}
 
 export function TopBar() {
   const items = useAppStore((s) => s.items);
@@ -8,6 +61,8 @@ export function TopBar() {
   const setView = useAppStore((s) => s.setView);
   const mode = useAppStore((s) => s.evaluationMode);
   const setMode = useAppStore((s) => s.setMode);
+  const themeMode = useAppStore((s) => s.themeMode);
+  const setThemeMode = useAppStore((s) => s.setThemeMode);
   const runAll = useAppStore((s) => s.runAll);
   const dirty = useAppStore((s) => s.dirty);
   const requestFit = useAppStore((s) => s.requestFit);
@@ -18,6 +73,8 @@ export function TopBar() {
 
   const hasSelection = items.some((i) => i.id === selectedItemId);
   const dirtyCount = Object.keys(dirty).length;
+  const nextTheme =
+    THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
 
   const doExport = () => {
     const payload = buildExport();
@@ -103,6 +160,14 @@ export function TopBar() {
           }}
         >
           恢复默认
+        </button>
+        <button
+          className="theme-toggle"
+          onClick={() => setThemeMode(nextTheme)}
+          title={`颜色模式：${THEME_LABEL[themeMode]}（点击切换为${THEME_LABEL[nextTheme]}）`}
+          aria-label={`颜色模式：${THEME_LABEL[themeMode]}，点击切换`}
+        >
+          <ThemeIcon mode={themeMode} />
         </button>
         <input
           ref={fileRef}

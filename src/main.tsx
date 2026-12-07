@@ -4,6 +4,9 @@ import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 import App from './App';
+import { useAppStore } from './store';
+
+document.documentElement.dataset.theme = useAppStore.getState().resolvedTheme;
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

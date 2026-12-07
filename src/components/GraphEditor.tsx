@@ -40,6 +40,7 @@ export function GraphEditor({ item }: { item: Item }) {
   const onEdgesChange = useAppStore((s) => s.onEdgesChange);
   const onConnect = useAppStore((s) => s.onConnect);
   const selectNode = useAppStore((s) => s.selectNode);
+  const resolvedTheme = useAppStore((s) => s.resolvedTheme);
   const canUndo = useAppStore((s) => (s.history[item.id]?.past.length ?? 0) > 0);
   const canRedo = useAppStore((s) => (s.history[item.id]?.future.length ?? 0) > 0);
   const rf = useReactFlow();
@@ -272,12 +273,12 @@ export function GraphEditor({ item }: { item: Item }) {
           deleteKeyCode={null}
           defaultEdgeOptions={{
             type: 'smoothstep',
-            style: { stroke: '#64748b', strokeWidth: 1.5 },
+            style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
           }}
-          connectionLineStyle={{ stroke: '#38bdf8', strokeWidth: 1.5 }}
-          colorMode="dark"
+          connectionLineStyle={{ stroke: 'var(--accent)', strokeWidth: 1.5 }}
+          colorMode={resolvedTheme}
         >
-          <Background gap={22} color="#232a35" />
+          <Background gap={22} color={resolvedTheme === 'light' ? '#d5dde7' : '#232a35'} />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
