@@ -774,6 +774,460 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
         </div>
       ) : null}
 
+      {node.data.kind === 'seg.start' ? (
+        <div className="section">
+          <div className="section-title">路径起点设置</div>
+          <div className="field">
+            <label>初始定向方式</label>
+            <select
+              value={String(node.data.props.dirMode ?? 'angle')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { dirMode: e.target.value })}
+            >
+              <option value="angle">按角度 (°)：0°向右，90°向上</option>
+              <option value="vector">按方向向量</option>
+            </select>
+          </div>
+          <div className="muted">
+            开启一条可连续拼接的钢筋路径；弯弧半径大于 0 时，后续直线折角会自动按半径倒圆，填 0 保留尖角。路径输出可直接连入「钢筋组」或「钢筋组输出」。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.straight' ? (
+        <div className="section">
+          <div className="section-title">直线段设置</div>
+          <div className="field">
+            <label>止点模式</label>
+            <select
+              value={String(node.data.props.mode ?? 'length')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { mode: e.target.value })}
+            >
+              <option value="length">定长延伸（转角 + 长度）</option>
+              <option value="toPoint">连到目标点</option>
+              <option value="hit">撞停投影（遇构造线/钢筋按退距截停）</option>
+              <option value="alignX">对齐到指定 X 坐标</option>
+              <option value="alignY">对齐到指定 Y 坐标</option>
+            </select>
+          </div>
+          {node.data.props.mode === 'hit' ? (
+            <>
+              <div className="field">
+                <label>退距方式</label>
+                <select
+                  value={String(node.data.props.clearanceMode ?? 'normal')}
+                  onChange={(e) =>
+                    updateNodeProps(item.id, node.id, { clearanceMode: e.target.value })
+                  }
+                >
+                  <option value="normal">垂直净距（点到目标垂距 = 退距）</option>
+                  <option value="alongRay">沿射线回退</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>撞后切向（游标转向）</label>
+                <select
+                  value={String(node.data.props.afterHitTangent ?? 'keep')}
+                  onChange={(e) =>
+                    updateNodeProps(item.id, node.id, { afterHitTangent: e.target.value })
+                  }
+                >
+                  <option value="keep">保持原前进方向</option>
+                  <option value="right">转为目标切向 · 右转（面向目标向右）</option>
+                  <option value="left">转为目标切向 · 左转（面向目标向左）</option>
+                  <option value="alongRay">转为目标切向 · 顺来向滑移</option>
+                </select>
+              </div>
+            </>
+          ) : null}
+          <div className="muted">
+            转角为相对当前前进方向的偏转角：正值左转（逆时针），负值右转（顺时针），0 为直行。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.crank' ? (
+        <div className="section">
+          <div className="section-title">弯起段设置</div>
+          <div className="field">
+            <label>弯起形式</label>
+            <select
+              value={String(node.data.props.pattern ?? 'hat')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { pattern: e.target.value })}
+            >
+              <option value="hat">对称帽形弯起（斜上 + 顶平 + 斜下）</option>
+              <option value="single">单侧斜弯抬升（斜上 + 顶平）</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>弯起朝向</label>
+            <select
+              value={String(node.data.props.side ?? 'left')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { side: e.target.value })}
+            >
+              <option value="left">左侧 / 向上抬升</option>
+              <option value="right">右侧 / 向下弯起</option>
+            </select>
+          </div>
+          <div className="muted">
+            顶平段长填 0 可生成倒 V 形弯起（配合弯弧半径自动形成圆弧顶）。帽形弯起结束后自动恢复原前进方向。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.arc' ? (
+        <div className="section">
+          <div className="section-title">圆弧段设置</div>
+          <div className="field">
+            <label>圆弧模式</label>
+            <select
+              value={String(node.data.props.mode ?? 'tangent')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { mode: e.target.value })}
+            >
+              <option value="tangent">相切圆弧（半径 + 圆心角）</option>
+              <option value="chordSagitta">弦长 + 矢高（大半径缓曲线）</option>
+              <option value="threePoint">续接三点圆弧（自动接当前末端）</option>
+            </select>
+          </div>
+          {node.data.props.mode !== 'threePoint' ? (
+            <div className="field">
+              <label>弯曲方向</label>
+              <select
+                value={String(node.data.props.side ?? 'left')}
+                onChange={(e) => updateNodeProps(item.id, node.id, { side: e.target.value })}
+              >
+                <option value="left">左转 / 向上凸</option>
+                <option value="right">右转 / 向下凸</option>
+              </select>
+            </div>
+          ) : null}
+          <div className="muted">
+            相切模式自动与前一段平滑相切；弦长+矢高模式适合桥梁竖曲线、拱筋等大半径圆弧。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.hook' ? (
+        <div className="section">
+          <div className="section-title">标准弯钩设置</div>
+          <div className="field">
+            <label>弯钩样式</label>
+            <select
+              value={String(node.data.props.hookType ?? '180')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { hookType: e.target.value })}
+            >
+              <option value="90">90° 直钩</option>
+              <option value="135">135° 抗震钩</option>
+              <option value="180">180° 半圆回弯钩</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>应用位置</label>
+            <select
+              value={String(node.data.props.position ?? 'both')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { position: e.target.value })}
+            >
+              <option value="both">首尾双端</option>
+              <option value="end">仅尾端</option>
+              <option value="start">仅首端</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>弯折朝向</label>
+            <select
+              value={String(node.data.props.side ?? 'left')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { side: e.target.value })}
+            >
+              <option value="left">左侧 / 同向内弯</option>
+              <option value="right">右侧 / 同向外弯</option>
+            </select>
+          </div>
+          <div className="muted">
+            平直段填 0 时按规范默认取值（90°取 5d、135°取 10d、180°取 3d）；弯弧半径填 0 时继承路径弯弧半径或取 2.5d。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.mirrorComplete' ? (
+        <div className="section">
+          <div className="section-title">对称补全设置</div>
+          <div className="field">
+            <label>对称轴方式</label>
+            <select
+              value={String(node.data.props.axisMode ?? 'vertical')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { axisMode: e.target.value })}
+            >
+              <option value="vertical">竖直轴 (X = 常数)</option>
+              <option value="horizontal">水平轴 (Y = 常数)</option>
+              <option value="twoPoints">两点定轴</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>对称连接端</label>
+            <select
+              value={String(node.data.props.joinAt ?? 'start')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { joinAt: e.target.value })}
+            >
+              <option value="start">从起点侧镜像连接（适合从对称轴起笔）</option>
+              <option value="end">从末端侧镜像连接（适合画到对称轴结束）</option>
+            </select>
+          </div>
+          <div className="muted">
+            只需拼出半根钢筋即可自动镜像并焊成一根连续钢筋；若端腿越过对称轴再镜像，可直接形成 X 形交叉八字脚。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.close' ? (
+        <div className="section">
+          <div className="section-title">闭合收口设置</div>
+          <div className="field">
+            <label>收口样式</label>
+            <select
+              value={String(node.data.props.closeType ?? 'direct')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { closeType: e.target.value })}
+            >
+              <option value="direct">直接封闭（连回起点）</option>
+              <option value="hook135">135° 双弯钩闭合（标准箍筋接头）</option>
+              <option value="crossOverlap">交叉出头闭合（护栏/瓶形箍接头）</option>
+              <option value="arc">圆弧封闭（跑道形/圆弧封口）</option>
+            </select>
+          </div>
+          {node.data.props.closeType === 'hook135' ? (
+            <div className="field">
+              <label>弯钩方向</label>
+              <select
+                value={String(node.data.props.hookSide ?? 'inward')}
+                onChange={(e) => updateNodeProps(item.id, node.id, { hookSide: e.target.value })}
+              >
+                <option value="inward">向内</option>
+                <option value="outward">向外</option>
+              </select>
+            </div>
+          ) : null}
+          <div className="muted">
+            将开放路径收口闭合，支持普通闭合、135° 双弯钩、角点交叉出头及相切圆弧封闭。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.stirrup' ? (
+        <div className="section">
+          <div className="section-title">轮廓箍筋设置</div>
+          <div className="field">
+            <label>接头 / 开口样式</label>
+            <select
+              value={String(node.data.props.jointType ?? 'hook135')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { jointType: e.target.value })}
+            >
+              <option value="hook135">135° 双弯钩闭合箍</option>
+              <option value="closed">纯闭合箍筋</option>
+              <option value="crossOverlap">角点交叉出头箍</option>
+              <option value="openTopOut">顶部开口外撇脚</option>
+              <option value="openBottomIn">底部开口内折留缝</option>
+            </select>
+          </div>
+          <div className="muted">
+            直接基于构造线或任意闭合轮廓按保护层内偏移生成箍筋；修改「接头索引」可切换弯钩/开口所在的角点或边。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.startOnEdge' ? (
+        <div className="section">
+          <div className="section-title">贴边起笔设置</div>
+          <div className="field">
+            <label>沿边前进方向</label>
+            <select
+              value={String(node.data.props.direction ?? 'ccw')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { direction: e.target.value })}
+            >
+              <option value="ccw">逆时针（默认轮廓方向）</option>
+              <option value="cw">顺时针（反向沿该边）</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>起笔定位方式</label>
+            <select
+              value={String(node.data.props.offsetMode ?? 'distance')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { offsetMode: e.target.value })}
+            >
+              <option value="distance">距起端固定距离 (mm)</option>
+              <option value="ratio">沿边比例 (0 ~ 1)</option>
+            </select>
+          </div>
+          <div className="muted">
+            自动在构造线（或其保护层内偏移轮廓）的指定边上取起笔点和沿边切向，适合与构造线联动的底筋、顶筋和斜底托筋。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.followEdge' ? (
+        <div className="section">
+          <div className="section-title">沿轮廓贴边设置</div>
+          <div className="field">
+            <label>沿轮廓绕向</label>
+            <select
+              value={String(node.data.props.direction ?? 'ccw')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { direction: e.target.value })}
+            >
+              <option value="ccw">逆时针</option>
+              <option value="cw">顺时针</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>终止条件</label>
+            <select
+              value={String(node.data.props.stopMode ?? 'edges')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { stopMode: e.target.value })}
+            >
+              <option value="edges">走过指定边数（支持末边退距）</option>
+              <option value="distance">沿边走过指定总长度 (mm)</option>
+              <option value="toPoint">沿边走到目标点最近投影处</option>
+            </select>
+          </div>
+          <div className="muted">
+            从当前路径末端吸附到轮廓（或内偏移轮廓）并沿边界连续行走，支持直线与圆弧边，转角自动按路径弯弧半径倒圆。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.detour' ? (
+        <div className="section">
+          <div className="section-title">避让凹槽设置</div>
+          <div className="field">
+            <label>凹槽形状</label>
+            <select
+              value={String(node.data.props.shape ?? 'trapezoid')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { shape: e.target.value })}
+            >
+              <option value="trapezoid">折线梯形凹槽（带自动弯折倒圆）</option>
+              <option value="arc">平滑 S 形双切圆弧槽（波浪让位）</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>避让偏移方向</label>
+            <select
+              value={String(node.data.props.side ?? 'right')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { side: e.target.value })}
+            >
+              <option value="right">右侧 / 向下凹</option>
+              <option value="left">左侧 / 向上凸</option>
+            </select>
+          </div>
+          <div className="muted">
+            用于绕过预应力波纹管、预留孔洞或交叉钢筋；凹槽结束后自动回到原轴线并保持原前进方向。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.nestedArray' ? (
+        <div className="section">
+          <div className="section-title">偏移嵌套阵列设置</div>
+          <div className="field">
+            <label>嵌套偏移方向</label>
+            <select
+              value={String(node.data.props.side ?? 'right')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { side: e.target.value })}
+            >
+              <option value="right">右侧（常见向下 / 向内侧嵌套）</option>
+              <option value="left">左侧（常见向上 / 向外侧嵌套）</option>
+            </select>
+          </div>
+          <div className="muted">
+            按法向层间距生成多层同心/平行嵌套钢筋（适合多层弯起筋、多层 U 形筋）；小弯弧向内收缩时自动转为直线斜接，并支持设置「逐层端缩」使内层两端逐级收短。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.segmentedArray' ? (
+        <div className="section">
+          <div className="section-title">分段间距阵列设置</div>
+          <div className="field">
+            <label>分段规格</label>
+            <input
+              placeholder="例如：5*100 + 10*150 + 5*100"
+              value={String(node.data.props.spec ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { spec: e.target.value })}
+            />
+          </div>
+          <div className="field row">
+            <label>自动对称镜像后半段</label>
+            <input
+              type="checkbox"
+              checked={Boolean(node.data.props.symmetric)}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { symmetric: e.target.checked })
+              }
+            />
+          </div>
+          <div className="field">
+            <label>排布定向方式</label>
+            <select
+              value={String(node.data.props.dirMode ?? 'angle')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { dirMode: e.target.value })}
+            >
+              <option value="angle">按角度 (°)</option>
+              <option value="vector">按方向向量</option>
+            </select>
+          </div>
+          <div className="muted">
+            格式支持 <code>数量*间距</code>（也支持 <code>×</code> 或 <code>x</code>），多段用 <code>+</code>、逗号或空格分隔；相邻分区自动共用分界钢筋不重复生成，同时输出总道数与总跨度。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.tangentBend' ? (
+        <div className="section">
+          <div className="section-title">贴靠弯弧段设置</div>
+          <div className="field">
+            <label>贴靠后出射方式</label>
+            <select
+              value={String(node.data.props.exitMode ?? 'symmetric')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { exitMode: e.target.value })}
+            >
+              <option value="symmetric">对称折离（按相同折角折回）</option>
+              <option value="angle">指定折离角（自由控制出射角度）</option>
+              <option value="follow">贴靠后沿目标直行（不再折离）</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>贴靠切向朝向</label>
+            <select
+              value={String(node.data.props.tangentSide ?? 'alongRay')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { tangentSide: e.target.value })}
+            >
+              <option value="alongRay">顺来向滑移（自动选钝角平顺方向）</option>
+              <option value="right">贴目标右转（面向目标向右）</option>
+              <option value="left">贴目标左转（面向目标向左）</option>
+            </select>
+          </div>
+          <div className="muted">
+            保证弯弧外缘顶点严格相切于目标钢筋或构造线（不会出现尖角撞停倒圆后的悬空问题）。贴靠平段填 0 为单圆弧贴顶（如 N4），填正数则先贴顶走平段再折离（如 N3/N5）。配合「净距目标」勾选「含钢筋半径」并勾选本节点「含本筋半径」，额外净距填 0 即可严格外缘相贴。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'seg.joinPaths' ? (
+        <div className="section">
+          <div className="section-title">路径合并设置</div>
+          <div className="field">
+            <label>端点拼接方式</label>
+            <select
+              value={String(node.data.props.mode ?? 'auto')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { mode: e.target.value })}
+            >
+              <option value="auto">自动匹配最近端点</option>
+              <option value="startToStart">同起点双向合并（自动反转路径 A）</option>
+              <option value="endToStart">A 尾接 B 头（顺序连接）</option>
+              <option value="endToEnd">A 尾接 B 尾（自动反转路径 B）</option>
+            </select>
+          </div>
+          <div className="muted">
+            适合从墩中心线/顶部切点分别向左、向右画出左右不对称的两支路径后焊成一根连续钢筋；接缝处若为同心同半径相切圆弧，会自动合并为整段圆弧。
+          </div>
+        </div>
+      ) : null}
+
       {node.data.kind === 'math.expr' ? (
         <div className="section">
           <div className="section-title">表达式设置</div>

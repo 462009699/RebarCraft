@@ -125,9 +125,35 @@ function evaluateGraph(
       (item.kind === 'construction' && n.data.kind === 'output.construction') ||
       (item.kind === 'rebar' && n.data.kind === 'output.rebar'),
   );
+
+  // 辅助求值未连接到输出节点的草稿/中间节点，仅供预览窗高亮，不污染错误列表
+  const evalDisconnectedPreview = (
+    baseOutputs: Record<string, Record<string, any>>,
+    activeSet: Set<string>,
+  ) => {
+    const restNodes = nodes.filter((n) => !activeSet.has(n.id));
+    if (!restNodes.length) return;
+    const restIds = new Set(restNodes.map((n) => n.id));
+    const restEdges = edges.filter((e) => restIds.has(e.source) && restIds.has(e.target));
+    const { order: restOrder } = topoSort(restNodes, restEdges);
+    const silentCtx: EvalContext = { ...ctx, issue: () => {} };
+    for (const node of restOrder) {
+      const def = getNodeDef(node.data.kind);
+      if (!def) continue;
+      try {
+        const inputs = resolveInputs(node, nodes, edges, baseOutputs);
+        baseOutputs[node.id] = def.evaluate(inputs, node, silentCtx);
+      } catch {
+        // 未连接节点的求值失败静默跳过，避免干扰正式校验
+      }
+    }
+  };
+
   if (!outputNodes.length) {
     add('error', 'G01', '缺少输出节点', undefined);
-    return { outputsByNode: {}, issues };
+    const previewOutputs: Record<string, Record<string, any>> = {};
+    evalDisconnectedPreview(previewOutputs, new Set());
+    return { outputsByNode: previewOutputs, issues };
   }
   if (outputNodes.length > 1) {
     add('warning', 'G01', '存在多个输出节点，只使用第一个', outputNodes[0].id);
@@ -172,6 +198,8 @@ function evaluateGraph(
       add('error', code, message, node.id);
     }
   }
+
+  evalDisconnectedPreview(outputsByNode, active);
 
   return { outputsByNode, outputNodeId: outputNode.id, issues };
 }
@@ -285,6 +313,7 @@ function evaluateItem(
     return {
       itemId: item.id,
       construction: c,
+      nodeOutputs: graphResult.outputsByNode,
       issues,
       valid: Boolean(c) && !hasError,
       evaluated: true,
@@ -299,6 +328,7 @@ function evaluateItem(
   return {
     itemId: item.id,
     rebars,
+    nodeOutputs: graphResult.outputsByNode,
     issues,
     valid: Boolean(rebars) && !hasError,
     evaluated: true,

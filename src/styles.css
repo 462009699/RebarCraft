@@ -1255,7 +1255,7 @@ button {
 }
 
 .palette-group {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .palette-category {
@@ -1263,6 +1263,65 @@ button {
   font-size: 9.5px;
   letter-spacing: 0.8px;
   margin: 6px 0 4px;
+}
+
+.palette-category-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 5px;
+  margin: 2px 0 3px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.palette-category-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-soft);
+}
+
+.palette-caret {
+  width: 10px;
+  color: var(--muted-2);
+  font-size: 10px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.palette-cat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cat, var(--muted-2));
+  flex-shrink: 0;
+}
+
+.palette-cat-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-cat-count {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--muted-2);
+  background: var(--surface-chip);
+  border-radius: 999px;
+  padding: 0 5px;
+  line-height: 1.5;
+}
+
+.palette-items {
+  padding-left: 2px;
 }
 
 .palette-item {
@@ -1337,6 +1396,168 @@ button {
   min-height: 0;
 }
 
+/* ---------- graph result preview overlay ---------- */
+
+.graph-preview-pill {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  z-index: 12;
+}
+
+.preview-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px var(--node-shadow);
+}
+
+.preview-pill-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-hover);
+}
+
+.preview-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.preview-caret {
+  color: var(--muted-2);
+  font-size: 10px;
+}
+
+.graph-preview {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  z-index: 12;
+  width: 340px;
+  height: 244px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 14px 36px var(--node-shadow);
+  overflow: hidden;
+  transition: width 0.16s ease, height 0.16s ease;
+}
+
+.graph-preview.is-expanded {
+  width: min(560px, calc(100% - 24px));
+  height: min(410px, calc(100% - 64px));
+}
+
+.preview-head {
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--node-head-bg);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.preview-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.preview-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.preview-run-btn {
+  border: none;
+  border-radius: 4px;
+  background: #f97316;
+  color: #111827;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  line-height: 1.5;
+}
+
+.preview-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preview-btn {
+  background: transparent;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  line-height: 1.5;
+}
+
+.preview-btn:hover {
+  border-color: var(--ghost-border-hover);
+  color: var(--text-hover);
+}
+
+.preview-btn.is-active {
+  background: var(--surface-active);
+  border-color: var(--active-border);
+  color: var(--accent-soft);
+}
+
+.preview-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--canvas-bg);
+}
+
+.preview-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+.preview-svg:active {
+  cursor: grabbing;
+}
+
+.preview-foot {
+  height: 24px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  background: var(--surface-bar);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- react flow node card ---------- */
 
 .react-flow__node-nodeCard {
@@ -1376,6 +1597,10 @@ button {
 
 .category-钢筋 {
   --cat: #fb923c;
+}
+
+.category-钢筋段落 {
+  --cat: #eab308;
 }
 
 .category-引用 {
@@ -1655,6 +1880,10 @@ button {
 .port-dot.type-rebar,
 .port-dot.type-rebarList {
   border-color: #fb923c !important;
+}
+
+.port-dot.type-rebarPath {
+  border-color: #eab308 !important;
 }
 
 .port-dot.type-construction {

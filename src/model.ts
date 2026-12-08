@@ -30,6 +30,16 @@ export interface Rebar {
   index?: number;
 }
 
+export interface RebarPath {
+  kind: 'rebarPath';
+  curves: Curve[];
+  endPoint: Vec2;
+  tangent: Vec2;
+  diameter: number;
+  bendRadius: number;
+  closed: boolean;
+}
+
 export interface Construction {
   outer: Loop;
 }
@@ -55,6 +65,7 @@ export type Geometry =
   | Curve
   | Rebar
   | Rebar[]
+  | RebarPath
   | ClearanceTarget;
 
 export type ValueType =
@@ -68,6 +79,7 @@ export type ValueType =
   | 'pointList'
   | 'rebar'
   | 'rebarList'
+  | 'rebarPath'
   | 'construction'
   | 'geometry'
   | 'boolean'
@@ -82,7 +94,7 @@ export interface PortDef {
   default?: unknown;
 }
 
-export type NodeCategory = '输入' | '几何' | '构造线' | '钢筋' | '引用' | '输出';
+export type NodeCategory = '输入' | '几何' | '构造线' | '钢筋' | '钢筋段落' | '引用' | '输出';
 
 export interface NodeDef {
   kind: string;
@@ -138,6 +150,7 @@ export interface ItemResult {
   itemId: string;
   construction?: Construction;
   rebars?: Rebar[];
+  nodeOutputs?: Record<string, Record<string, any>>;
   issues: Issue[];
   valid: boolean;
   evaluated: boolean;

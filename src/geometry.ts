@@ -11,6 +11,7 @@ import {
   type RayClearanceMode,
   type RayTangentSide,
   type Rebar,
+  type RebarPath,
   type Vec2,
 } from './model';
 
@@ -445,10 +446,17 @@ export function isClearanceTarget(g: unknown): g is ClearanceTarget {
   );
 }
 
+export function isRebarPath(g: unknown): g is RebarPath {
+  return Boolean(
+    g && typeof g === 'object' && (g as RebarPath).kind === 'rebarPath' && Array.isArray((g as RebarPath).curves),
+  );
+}
+
 export function flattenGeometry(g: Geometry | Geometry[] | undefined | null): Curve[] {
   if (!g) return [];
   if (Array.isArray(g)) return g.flatMap((item) => flattenGeometry(item));
   if (isClearanceTarget(g)) return flattenGeometry(g.geometry);
+  if (isRebarPath(g)) return g.curves;
   if ((g as Curve).kind === 'line' || (g as Curve).kind === 'arc') {
     return [g as Curve];
   }
@@ -555,6 +563,16 @@ function collectCurveGroups(
       inheritedClearance + input.clearance,
       inheritedIncludeRebarRadius || input.includeRebarRadius,
     );
+  }
+  if (isRebarPath(input)) {
+    const radiusAdd = inheritedIncludeRebarRadius ? input.diameter / 2 : 0;
+    return [
+      {
+        curves: input.curves,
+        closed: input.closed,
+        clearance: inheritedClearance + radiusAdd,
+      },
+    ];
   }
   if ((input as Curve).kind === 'line' || (input as Curve).kind === 'arc') {
     return [{ curves: [input as Curve], closed: false, clearance: inheritedClearance }];

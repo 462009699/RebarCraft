@@ -11,6 +11,7 @@ import {
 import type { GraphNode, Item, NodeCategory } from '../model';
 import { canConnect, getNodeDef, getNodeInputs, nodesForItem } from '../nodes';
 import { useAppStore, type GraphSnapshot } from '../store';
+import { GraphPreview } from './GraphPreview';
 import { NodeCard } from './NodeCard';
 
 const nodeTypes: NodeTypes = { nodeCard: NodeCard };
@@ -50,6 +51,7 @@ export function GraphEditor({ item }: { item: Item }) {
     positions: Map<string, { x: number; y: number }>;
   } | null>(null);
   const [search, setSearch] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const isEditable = (el: Element | null): boolean => {
@@ -111,18 +113,26 @@ export function GraphEditor({ item }: { item: Item }) {
   }, [item.id]);
 
   const defs = useMemo(() => nodesForItem(item.kind), [item.kind]);
+  const query = search.trim().toLowerCase();
   const filtered = defs.filter(
-    (d) => !search.trim() || d.label.includes(search.trim()) || d.kind.includes(search.trim()),
+    (d) => !query || d.label.toLowerCase().includes(query) || d.kind.toLowerCase().includes(query),
   );
   const groups = useMemo(() => {
+    const order: NodeCategory[] = ['钢筋段落', '钢筋', '输入', '几何', '引用', '构造线', '输出'];
     const map = new Map<NodeCategory, typeof filtered>();
     for (const d of filtered) {
       const list = map.get(d.category) ?? [];
       list.push(d);
       map.set(d.category, list);
     }
-    return [...map.entries()];
+    return [...map.entries()].sort(
+      ([a], [b]) => order.indexOf(a) - order.indexOf(b),
+    );
   }, [filtered]);
+
+  const toggleGroup = (category: NodeCategory) => {
+    setCollapsedGroups((prev) => ({ ...prev, [category]: !prev[category] }));
+  };
 
   const nodes = item.graph.nodes;
 
@@ -177,21 +187,38 @@ export function GraphEditor({ item }: { item: Item }) {
           onChange={(e) => setSearch(e.target.value)}
         />
         <div className="palette-list">
-          {groups.map(([category, list]) => (
-            <div className="palette-group" key={category}>
-              <div className="palette-category">{category}</div>
-              {list.map((def) => (
+          {groups.map(([category, list]) => {
+            const isCollapsed = !query && Boolean(collapsedGroups[category]);
+            return (
+              <div className={`palette-group category-${category}`} key={category}>
                 <button
-                  className="palette-item"
-                  key={def.kind}
-                  title={def.kind}
-                  onClick={() => add(def.kind)}
+                  type="button"
+                  className={`palette-category-btn ${isCollapsed ? 'is-collapsed' : ''}`}
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggleGroup(category)}
                 >
-                  {def.label}
+                  <span className="palette-caret">{isCollapsed ? '▸' : '▾'}</span>
+                  <span className="palette-cat-dot" />
+                  <span className="palette-cat-name">{category}</span>
+                  <span className="palette-cat-count">{list.length}</span>
                 </button>
-              ))}
-            </div>
-          ))}
+                {!isCollapsed ? (
+                  <div className="palette-items">
+                    {list.map((def) => (
+                      <button
+                        className="palette-item"
+                        key={def.kind}
+                        title={def.kind}
+                        onClick={() => add(def.kind)}
+                      >
+                        {def.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
           {!filtered.length ? <div className="palette-empty">没有匹配节点</div> : null}
         </div>
       </aside>
@@ -281,6 +308,7 @@ export function GraphEditor({ item }: { item: Item }) {
           <Background gap={22} color={resolvedTheme === 'light' ? '#d5dde7' : '#232a35'} />
           <Controls showInteractive={false} />
         </ReactFlow>
+        <GraphPreview item={item} />
       </div>
     </div>
   );

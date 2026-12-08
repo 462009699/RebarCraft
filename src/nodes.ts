@@ -13,6 +13,7 @@ import {
   type RayClearanceMode,
   type RayTangentSide,
   type Rebar,
+  type RebarPath,
   type Vec2,
   type ValueType,
 } from './model';
@@ -26,6 +27,7 @@ import {
   intersectGeometries,
   isChainContinuous,
   isLoopClosed,
+  isRebarPath,
   loopChords,
   loopSelfIntersects,
   mirrorChain,
@@ -38,6 +40,41 @@ import {
   rectLoop,
   translateChain,
 } from './geometry';
+import {
+  appendArcSegment,
+  appendCrankSegment,
+  appendDetourSegment,
+  appendStraightSegment,
+  appendTangentBendSegment,
+  applyStandardHook,
+  buildNestedOffsetArray,
+  buildSegmentedArray,
+  buildStirrupFromLoop,
+  closeRebarPath,
+  followContourEdge,
+  joinRebarPaths,
+  mirrorCompletePath,
+  rebarPathToRebar,
+  startRebarPath,
+  startRebarPathOnEdge,
+  type AfterHitTangentMode,
+  type ArcSegmentMode,
+  type CloseType,
+  type CrankPattern,
+  type DetourShape,
+  type EdgeDirection,
+  type EdgeOffsetMode,
+  type FollowStopMode,
+  type HookPosition,
+  type HookType,
+  type JoinPathsMode,
+  type MirrorAxisMode,
+  type MirrorJoinAt,
+  type StirrupJointType,
+  type StraightMode,
+  type TangentBendExitMode,
+  type TurnSide,
+} from './rebarSegments';
 
 const asList = <T>(value: T | T[] | undefined | null): T[] => {
   if (value === undefined || value === null) return [];
@@ -70,10 +107,24 @@ const loopInput = (inputs: Record<string, any>, name: string, label: string): Lo
   return l;
 };
 
-const rebarListInput = (inputs: Record<string, any>, name: string, label: string): Rebar[] => {
-  const v = inputs[name] as Rebar | Rebar[] | undefined;
+const rebarPathInput = (inputs: Record<string, any>, name: string, label: string): RebarPath => {
+  const v = inputs[name];
+  if (!isRebarPath(v)) throw new Error(`${label} 缺少钢筋路径输入`);
+  return v;
+};
+
+const normalizeRebarEntry = (item: Rebar | RebarPath, sourceNodeId?: string): Rebar =>
+  isRebarPath(item) ? rebarPathToRebar(item, sourceNodeId) : item;
+
+const rebarListInput = (
+  inputs: Record<string, any>,
+  name: string,
+  label: string,
+  sourceNodeId?: string,
+): Rebar[] => {
+  const v = inputs[name] as Rebar | RebarPath | Array<Rebar | RebarPath> | undefined;
   if (!v) throw new Error(`${label} 缺少钢筋输入`);
-  return asList(v);
+  return asList(v).map((item) => normalizeRebarEntry(item, sourceNodeId));
 };
 
 const numberListInput = (
@@ -855,9 +906,13 @@ const NODE_LIST: NodeDef[] = [
     category: '钢筋',
     inputs: [{ name: 'rebars', label: '钢筋', type: 'rebarList', variadic: true }],
     outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
-    evaluate: (inputs) => {
-      const raw = asList(inputs.rebars as Rebar | Rebar[] | undefined);
-      const rebars = raw.flatMap((r) => (Array.isArray(r) ? r : [r]));
+    evaluate: (inputs, node) => {
+      const raw = asList(
+        inputs.rebars as Rebar | RebarPath | Array<Rebar | RebarPath> | undefined,
+      );
+      const rebars = raw
+        .flatMap((r) => (Array.isArray(r) ? r : [r]))
+        .map((r) => normalizeRebarEntry(r, node.id));
       return { rebars };
     },
   },
@@ -977,13 +1032,672 @@ const NODE_LIST: NodeDef[] = [
     },
   },
   {
+    kind: 'seg.start',
+    label: '路径起点',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'origin', label: '起点', type: 'point', default: { x: 0, y: 0 } },
+      { name: 'angle', label: '起始角(°)', type: 'number', default: 0 },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+      { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
+    ],
+    getInputs: (node) => {
+      const dirMode = String(node.data.props?.dirMode ?? 'angle');
+      const dirPort: PortDef =
+        dirMode === 'vector'
+          ? { name: 'direction', label: '初始方向', type: 'vector', default: { x: 1, y: 0 } }
+          : { name: 'angle', label: '起始角(°)', type: 'number', default: 0 };
+      return [
+        { name: 'origin', label: '起点', type: 'point', default: { x: 0, y: 0 } },
+        dirPort,
+        { name: 'diameter', label: '直径', type: 'number', default: 16 },
+        { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
+      ];
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { dirMode: 'angle' },
+    evaluate: (inputs, node) => {
+      const origin = pointInput(inputs, 'origin', '起点');
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      const bendRadius = numberInput(inputs, 'bendRadius', '弯弧半径');
+      const dirMode = String(node.data.props?.dirMode ?? 'angle');
+      const path =
+        dirMode === 'vector'
+          ? startRebarPath({
+              origin,
+              direction: vectorInput(inputs, 'direction', '初始方向'),
+              diameter,
+              bendRadius,
+            })
+          : startRebarPath({
+              origin,
+              angleDeg: numberInput(inputs, 'angle', '起始角'),
+              diameter,
+              bendRadius,
+            });
+      return { path, endPoint: path.endPoint };
+    },
+  },
+  {
+    kind: 'seg.straight',
+    label: '直线段',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'turnAngle', label: '转角(°)', type: 'number', default: 0 },
+      { name: 'length', label: '长度', type: 'number', default: 500 },
+    ],
+    getInputs: (node) => {
+      const mode = String(node.data.props?.mode ?? 'length') as StraightMode;
+      const base: PortDef[] = [{ name: 'path', label: '路径', type: 'rebarPath' }];
+      if (mode === 'toPoint') {
+        return [...base, { name: 'target', label: '目标点', type: 'point' }];
+      }
+      if (mode === 'hit') {
+        return [
+          ...base,
+          { name: 'turnAngle', label: '转角(°)', type: 'number', default: 0 },
+          { name: 'geometry', label: '目标几何', type: 'geometry', variadic: true },
+          { name: 'clearance', label: '退距', type: 'number', default: 40 },
+          { name: 'includeSelfRadius', label: '含本筋半径', type: 'boolean', default: false },
+        ];
+      }
+      if (mode === 'alignX') {
+        return [
+          ...base,
+          { name: 'turnAngle', label: '转角(°)', type: 'number', default: 0 },
+          { name: 'targetX', label: '目标 X', type: 'number', default: 0 },
+        ];
+      }
+      if (mode === 'alignY') {
+        return [
+          ...base,
+          { name: 'turnAngle', label: '转角(°)', type: 'number', default: 0 },
+          { name: 'targetY', label: '目标 Y', type: 'number', default: 0 },
+        ];
+      }
+      return [
+        ...base,
+        { name: 'turnAngle', label: '转角(°)', type: 'number', default: 0 },
+        { name: 'length', label: '长度', type: 'number', default: 500 },
+      ];
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { mode: 'length', clearanceMode: 'normal', afterHitTangent: 'keep' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const mode = String(node.data.props?.mode ?? 'length') as StraightMode;
+      const clearanceMode = String(node.data.props?.clearanceMode ?? 'normal') as RayClearanceMode;
+      const afterHitTangent = String(
+        node.data.props?.afterHitTangent ?? 'keep',
+      ) as AfterHitTangentMode;
+      const next = appendStraightSegment(path, {
+        mode,
+        turnAngle: mode === 'toPoint' ? 0 : numberInput(inputs, 'turnAngle', '转角'),
+        length: mode === 'length' ? numberInput(inputs, 'length', '长度') : undefined,
+        target: mode === 'toPoint' ? pointInput(inputs, 'target', '目标点') : undefined,
+        geometry: mode === 'hit' ? asList(inputs.geometry as Geometry | Geometry[] | undefined) : undefined,
+        clearance: mode === 'hit' ? numberInput(inputs, 'clearance', '退距') : undefined,
+        includeSelfRadius: mode === 'hit' ? Boolean(inputs.includeSelfRadius) : undefined,
+        clearanceMode,
+        afterHitTangent,
+        targetX: mode === 'alignX' ? numberInput(inputs, 'targetX', '目标 X') : undefined,
+        targetY: mode === 'alignY' ? numberInput(inputs, 'targetY', '目标 Y') : undefined,
+      });
+      return { path: next, endPoint: next.endPoint };
+    },
+  },
+  {
+    kind: 'seg.crank',
+    label: '弯起段',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'angle', label: '弯起角(°)', type: 'number', default: 45 },
+      { name: 'height', label: '抬升高度', type: 'number', default: 300 },
+      { name: 'topLength', label: '顶平段长', type: 'number', default: 600 },
+    ],
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { pattern: 'hat', side: 'left' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const pattern = String(node.data.props?.pattern ?? 'hat') as CrankPattern;
+      const side = String(node.data.props?.side ?? 'left') as TurnSide;
+      const next = appendCrankSegment(path, {
+        pattern,
+        side,
+        angleDeg: numberInput(inputs, 'angle', '弯起角'),
+        height: numberInput(inputs, 'height', '抬升高度'),
+        topLength: numberInput(inputs, 'topLength', '顶平段长'),
+      });
+      return { path: next, endPoint: next.endPoint };
+    },
+  },
+  {
+    kind: 'seg.arc',
+    label: '圆弧段',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'radius', label: '半径', type: 'number', default: 200 },
+      { name: 'sweepAngle', label: '圆心角(°)', type: 'number', default: 90 },
+    ],
+    getInputs: (node) => {
+      const mode = String(node.data.props?.mode ?? 'tangent') as ArcSegmentMode;
+      const base: PortDef[] = [{ name: 'path', label: '路径', type: 'rebarPath' }];
+      if (mode === 'chordSagitta') {
+        return [
+          ...base,
+          { name: 'chord', label: '弦长', type: 'number', default: 1000 },
+          { name: 'sagitta', label: '矢高', type: 'number', default: 100 },
+        ];
+      }
+      if (mode === 'threePoint') {
+        return [
+          ...base,
+          { name: 'midPoint', label: '弧上点', type: 'point' },
+          { name: 'endPoint', label: '终点', type: 'point' },
+        ];
+      }
+      return [
+        ...base,
+        { name: 'radius', label: '半径', type: 'number', default: 200 },
+        { name: 'sweepAngle', label: '圆心角(°)', type: 'number', default: 90 },
+      ];
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { mode: 'tangent', side: 'left' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const mode = String(node.data.props?.mode ?? 'tangent') as ArcSegmentMode;
+      const side = String(node.data.props?.side ?? 'left') as TurnSide;
+      const next = appendArcSegment(path, {
+        mode,
+        side,
+        radius: mode === 'tangent' ? numberInput(inputs, 'radius', '半径') : undefined,
+        sweepAngle: mode === 'tangent' ? numberInput(inputs, 'sweepAngle', '圆心角') : undefined,
+        chord: mode === 'chordSagitta' ? numberInput(inputs, 'chord', '弦长') : undefined,
+        sagitta: mode === 'chordSagitta' ? numberInput(inputs, 'sagitta', '矢高') : undefined,
+        midPoint: mode === 'threePoint' ? pointInput(inputs, 'midPoint', '弧上点') : undefined,
+        endPoint: mode === 'threePoint' ? pointInput(inputs, 'endPoint', '终点') : undefined,
+      });
+      return { path: next, endPoint: next.endPoint };
+    },
+  },
+  {
+    kind: 'seg.hook',
+    label: '标准弯钩',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'straightLength', label: '平直段(0=自动)', type: 'number', default: 0 },
+      { name: 'hookRadius', label: '弯弧半径(0=自动)', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'path', label: '路径', type: 'rebarPath' }],
+    defaultProps: { hookType: '180', position: 'both', side: 'left' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const hookType = String(node.data.props?.hookType ?? '180') as HookType;
+      const position = String(node.data.props?.position ?? 'both') as HookPosition;
+      const side = String(node.data.props?.side ?? 'left') as TurnSide;
+      const next = applyStandardHook(path, {
+        hookType,
+        position,
+        side,
+        straightLength: numberInput(inputs, 'straightLength', '平直段长度'),
+        hookRadius: numberInput(inputs, 'hookRadius', '弯弧半径'),
+      });
+      return { path: next };
+    },
+  },
+  {
+    kind: 'seg.mirrorComplete',
+    label: '对称补全',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'axisX', label: '对称轴 X', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const axisMode = String(node.data.props?.axisMode ?? 'vertical') as MirrorAxisMode;
+      const base: PortDef[] = [{ name: 'path', label: '路径', type: 'rebarPath' }];
+      if (axisMode === 'horizontal') {
+        return [...base, { name: 'axisY', label: '对称轴 Y', type: 'number', default: 0 }];
+      }
+      if (axisMode === 'twoPoints') {
+        return [
+          ...base,
+          { name: 'axisP0', label: '轴起点', type: 'point' },
+          { name: 'axisP1', label: '轴终点', type: 'point' },
+        ];
+      }
+      return [...base, { name: 'axisX', label: '对称轴 X', type: 'number', default: 0 }];
+    },
+    outputs: [{ name: 'path', label: '路径', type: 'rebarPath' }],
+    defaultProps: { axisMode: 'vertical', joinAt: 'start' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const axisMode = String(node.data.props?.axisMode ?? 'vertical') as MirrorAxisMode;
+      const joinAt = String(node.data.props?.joinAt ?? 'start') as MirrorJoinAt;
+      const next = mirrorCompletePath(path, {
+        axisMode,
+        joinAt,
+        axisX: axisMode === 'vertical' ? numberInput(inputs, 'axisX', '对称轴 X') : undefined,
+        axisY: axisMode === 'horizontal' ? numberInput(inputs, 'axisY', '对称轴 Y') : undefined,
+        axisP0: axisMode === 'twoPoints' ? pointInput(inputs, 'axisP0', '轴起点') : undefined,
+        axisP1: axisMode === 'twoPoints' ? pointInput(inputs, 'axisP1', '轴终点') : undefined,
+      });
+      return { path: next };
+    },
+  },
+  {
+    kind: 'seg.close',
+    label: '闭合收口',
+    category: '钢筋段落',
+    inputs: [{ name: 'path', label: '路径', type: 'rebarPath' }],
+    getInputs: (node) => {
+      const closeType = String(node.data.props?.closeType ?? 'direct') as CloseType;
+      const base: PortDef[] = [{ name: 'path', label: '路径', type: 'rebarPath' }];
+      if (closeType === 'hook135') {
+        return [
+          ...base,
+          { name: 'hookLength', label: '弯钩长(0=自动)', type: 'number', default: 0 },
+        ];
+      }
+      if (closeType === 'crossOverlap') {
+        return [...base, { name: 'overlapLength', label: '出头长度', type: 'number', default: 100 }];
+      }
+      return base;
+    },
+    outputs: [{ name: 'path', label: '路径', type: 'rebarPath' }],
+    defaultProps: { closeType: 'direct', hookSide: 'inward' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const closeType = String(node.data.props?.closeType ?? 'direct') as CloseType;
+      const hookSide = String(node.data.props?.hookSide ?? 'inward') as 'inward' | 'outward';
+      const next = closeRebarPath(path, {
+        closeType,
+        hookSide,
+        hookLength: closeType === 'hook135' ? numberInput(inputs, 'hookLength', '弯钩长') : undefined,
+        overlapLength:
+          closeType === 'crossOverlap' ? numberInput(inputs, 'overlapLength', '出头长度') : undefined,
+      });
+      return { path: next };
+    },
+  },
+  {
+    kind: 'seg.stirrup',
+    label: '轮廓箍筋',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'contour', label: '轮廓', type: 'loop' },
+      { name: 'cover', label: '保护层', type: 'number', default: 40 },
+      { name: 'diameter', label: '直径', type: 'number', default: 12 },
+      { name: 'bendRadius', label: '弯折圆角', type: 'number', default: 30 },
+      { name: 'hookLength', label: '弯钩/脚长', type: 'number', default: 75 },
+      { name: 'cornerIndex', label: '接头索引', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const jointType = String(node.data.props?.jointType ?? 'hook135') as StirrupJointType;
+      const base: PortDef[] = [
+        { name: 'contour', label: '轮廓', type: 'loop' },
+        { name: 'cover', label: '保护层', type: 'number', default: 40 },
+        { name: 'diameter', label: '直径', type: 'number', default: 12 },
+        { name: 'bendRadius', label: '弯折圆角', type: 'number', default: 30 },
+      ];
+      if (jointType === 'closed') return base;
+      return [
+        ...base,
+        {
+          name: 'hookLength',
+          label: jointType === 'crossOverlap' ? '出头长度' : '弯钩/脚长',
+          type: 'number',
+          default: 75,
+        },
+        { name: 'cornerIndex', label: '接头索引', type: 'number', default: 0 },
+      ];
+    },
+    outputs: [
+      { name: 'rebar', label: '钢筋', type: 'rebar' },
+      { name: 'path', label: '路径', type: 'rebarPath' },
+    ],
+    defaultProps: { jointType: 'hook135' },
+    evaluate: (inputs, node) => {
+      const contour = loopInput(inputs, 'contour', '轮廓');
+      const cover = numberInput(inputs, 'cover', '保护层');
+      const diameter = numberInput(inputs, 'diameter', '直径');
+      const bendRadius = numberInput(inputs, 'bendRadius', '弯折圆角');
+      const jointType = String(node.data.props?.jointType ?? 'hook135') as StirrupJointType;
+      const hookLength =
+        jointType === 'closed' ? 0 : numberInput(inputs, 'hookLength', '弯钩/脚长');
+      const cornerIndex =
+        jointType === 'closed' ? 0 : numberInput(inputs, 'cornerIndex', '接头索引');
+      return buildStirrupFromLoop({
+        contour,
+        cover,
+        diameter,
+        bendRadius,
+        jointType,
+        hookLength,
+        cornerIndex,
+        sourceNodeId: node.id,
+      });
+    },
+  },
+  {
+    kind: 'seg.startOnEdge',
+    label: '贴边起笔',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'contour', label: '轮廓', type: 'loop' },
+      { name: 'cover', label: '保护层', type: 'number', default: 40 },
+      { name: 'edgeIndex', label: '边索引', type: 'number', default: 0 },
+      { name: 'startOffset', label: '距起端距离', type: 'number', default: 0 },
+      { name: 'diameter', label: '直径', type: 'number', default: 16 },
+      { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
+    ],
+    getInputs: (node) => {
+      const offsetMode = String(node.data.props?.offsetMode ?? 'distance') as EdgeOffsetMode;
+      return [
+        { name: 'contour', label: '轮廓', type: 'loop' },
+        { name: 'cover', label: '保护层', type: 'number', default: 40 },
+        { name: 'edgeIndex', label: '边索引', type: 'number', default: 0 },
+        {
+          name: 'startOffset',
+          label: offsetMode === 'ratio' ? '起笔比例(0~1)' : '距起端距离',
+          type: 'number',
+          default: 0,
+        },
+        { name: 'diameter', label: '直径', type: 'number', default: 16 },
+        { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
+      ];
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+      { name: 'tangent', label: '切向', type: 'vector' },
+    ],
+    defaultProps: { direction: 'ccw', offsetMode: 'distance' },
+    evaluate: (inputs, node) => {
+      const contour = loopInput(inputs, 'contour', '轮廓');
+      const direction = String(node.data.props?.direction ?? 'ccw') as EdgeDirection;
+      const offsetMode = String(node.data.props?.offsetMode ?? 'distance') as EdgeOffsetMode;
+      return startRebarPathOnEdge({
+        contour,
+        cover: numberInput(inputs, 'cover', '保护层'),
+        edgeIndex: numberInput(inputs, 'edgeIndex', '边索引'),
+        direction,
+        offsetMode,
+        startOffset: numberInput(inputs, 'startOffset', offsetMode === 'ratio' ? '起笔比例' : '距起端距离'),
+        diameter: numberInput(inputs, 'diameter', '直径'),
+        bendRadius: numberInput(inputs, 'bendRadius', '弯弧半径'),
+      });
+    },
+  },
+  {
+    kind: 'seg.followEdge',
+    label: '沿轮廓贴边段',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'contour', label: '轮廓', type: 'loop' },
+      { name: 'cover', label: '保护层', type: 'number', default: 40 },
+      { name: 'edgeCount', label: '走过边数', type: 'number', default: 2 },
+      { name: 'endTrim', label: '末边退距', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const stopMode = String(node.data.props?.stopMode ?? 'edges') as FollowStopMode;
+      const base: PortDef[] = [
+        { name: 'path', label: '路径', type: 'rebarPath' },
+        { name: 'contour', label: '轮廓', type: 'loop' },
+        { name: 'cover', label: '保护层', type: 'number', default: 40 },
+      ];
+      if (stopMode === 'distance') {
+        return [...base, { name: 'distance', label: '沿边长度', type: 'number', default: 1000 }];
+      }
+      if (stopMode === 'toPoint') {
+        return [...base, { name: 'target', label: '目标点', type: 'point' }];
+      }
+      return [
+        ...base,
+        { name: 'edgeCount', label: '走过边数', type: 'number', default: 2 },
+        { name: 'endTrim', label: '末边退距', type: 'number', default: 0 },
+      ];
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { direction: 'ccw', stopMode: 'edges' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const contour = loopInput(inputs, 'contour', '轮廓');
+      const direction = String(node.data.props?.direction ?? 'ccw') as EdgeDirection;
+      const stopMode = String(node.data.props?.stopMode ?? 'edges') as FollowStopMode;
+      const next = followContourEdge(path, {
+        contour,
+        cover: numberInput(inputs, 'cover', '保护层'),
+        direction,
+        stopMode,
+        edgeCount: stopMode === 'edges' ? numberInput(inputs, 'edgeCount', '走过边数') : undefined,
+        endTrim: stopMode === 'edges' ? numberInput(inputs, 'endTrim', '末边退距') : undefined,
+        distance: stopMode === 'distance' ? numberInput(inputs, 'distance', '沿边长度') : undefined,
+        target: stopMode === 'toPoint' ? pointInput(inputs, 'target', '目标点') : undefined,
+      });
+      return { path: next, endPoint: next.endPoint };
+    },
+  },
+  {
+    kind: 'seg.detour',
+    label: '避让凹槽段',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'width', label: '避让总宽', type: 'number', default: 240 },
+      { name: 'depth', label: '侧移深度', type: 'number', default: 60 },
+      { name: 'angle', label: '过渡斜角(°)', type: 'number', default: 45 },
+      { name: 'leadIn', label: '前导直段', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const shape = String(node.data.props?.shape ?? 'trapezoid') as DetourShape;
+      const base: PortDef[] = [
+        { name: 'path', label: '路径', type: 'rebarPath' },
+        { name: 'width', label: '避让总宽', type: 'number', default: 240 },
+        { name: 'depth', label: '侧移深度', type: 'number', default: 60 },
+      ];
+      if (shape === 'arc') {
+        return [...base, { name: 'leadIn', label: '前导直段', type: 'number', default: 0 }];
+      }
+      return [
+        ...base,
+        { name: 'angle', label: '过渡斜角(°)', type: 'number', default: 45 },
+        { name: 'leadIn', label: '前导直段', type: 'number', default: 0 },
+      ];
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { shape: 'trapezoid', side: 'right' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const shape = String(node.data.props?.shape ?? 'trapezoid') as DetourShape;
+      const side = String(node.data.props?.side ?? 'right') as TurnSide;
+      const next = appendDetourSegment(path, {
+        shape,
+        side,
+        width: numberInput(inputs, 'width', '避让总宽'),
+        depth: numberInput(inputs, 'depth', '侧移深度'),
+        angleDeg: shape === 'trapezoid' ? numberInput(inputs, 'angle', '过渡斜角') : undefined,
+        leadIn: numberInput(inputs, 'leadIn', '前导直段'),
+      });
+      return { path: next, endPoint: next.endPoint };
+    },
+  },
+  {
+    kind: 'seg.nestedArray',
+    label: '偏移嵌套阵列',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'rebars', label: '钢筋 / 路径', type: 'rebarList' },
+      { name: 'layerSpacing', label: '层间距', type: 'number', default: 50 },
+      { name: 'count', label: '层数', type: 'number', default: 3 },
+      { name: 'endTrimStep', label: '逐层端缩', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
+    defaultProps: { side: 'right' },
+    evaluate: (inputs, node) => {
+      const source = rebarListInput(inputs, 'rebars', '钢筋', node.id);
+      const side = String(node.data.props?.side ?? 'right') as TurnSide;
+      const rebars = buildNestedOffsetArray({
+        source,
+        layerSpacing: numberInput(inputs, 'layerSpacing', '层间距'),
+        count: numberInput(inputs, 'count', '层数'),
+        endTrimStep: numberInput(inputs, 'endTrimStep', '逐层端缩'),
+        side,
+        sourceNodeId: node.id,
+      });
+      return { rebars };
+    },
+  },
+  {
+    kind: 'seg.segmentedArray',
+    label: '分段间距阵列',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'rebars', label: '钢筋 / 路径', type: 'rebarList' },
+      { name: 'angle', label: '排布角(°)', type: 'number', default: 0 },
+      { name: 'startOffset', label: '起始端距', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const dirMode = String(node.data.props?.dirMode ?? 'angle');
+      const dirPort: PortDef =
+        dirMode === 'vector'
+          ? { name: 'direction', label: '排布方向', type: 'vector', default: { x: 1, y: 0 } }
+          : { name: 'angle', label: '排布角(°)', type: 'number', default: 0 };
+      return [
+        { name: 'rebars', label: '钢筋 / 路径', type: 'rebarList' },
+        dirPort,
+        { name: 'startOffset', label: '起始端距', type: 'number', default: 0 },
+      ];
+    },
+    outputs: [
+      { name: 'rebars', label: '钢筋列表', type: 'rebarList' },
+      { name: 'count', label: '总道数', type: 'number' },
+      { name: 'totalSpan', label: '总跨度', type: 'number' },
+    ],
+    defaultProps: {
+      spec: '5*100 + 10*150 + 5*100',
+      symmetric: false,
+      dirMode: 'angle',
+    },
+    evaluate: (inputs, node) => {
+      const source = rebarListInput(inputs, 'rebars', '钢筋', node.id);
+      const spec = String(node.data.props?.spec ?? '');
+      const symmetric = Boolean(node.data.props?.symmetric);
+      const dirMode = String(node.data.props?.dirMode ?? 'angle');
+      const startOffset = numberInput(inputs, 'startOffset', '起始端距');
+      return buildSegmentedArray({
+        source,
+        spec,
+        symmetric,
+        startOffset,
+        angleDeg: dirMode === 'vector' ? undefined : numberInput(inputs, 'angle', '排布角'),
+        direction: dirMode === 'vector' ? vectorInput(inputs, 'direction', '排布方向') : undefined,
+        sourceNodeId: node.id,
+      });
+    },
+  },
+  {
+    kind: 'seg.tangentBend',
+    label: '贴靠弯弧段',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'geometry', label: '目标几何', type: 'geometry', variadic: true },
+      { name: 'turnAngle', label: '来向转角(°)', type: 'number', default: 0 },
+      { name: 'clearance', label: '额外净距', type: 'number', default: 0 },
+      { name: 'includeSelfRadius', label: '含本筋半径', type: 'boolean', default: true },
+      { name: 'bendRadius', label: '弯弧半径(0=继承)', type: 'number', default: 0 },
+      { name: 'contactLength', label: '贴靠平段长', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const exitMode = String(node.data.props?.exitMode ?? 'symmetric') as TangentBendExitMode;
+      const base: PortDef[] = [
+        { name: 'path', label: '路径', type: 'rebarPath' },
+        { name: 'geometry', label: '目标几何', type: 'geometry', variadic: true },
+        { name: 'turnAngle', label: '来向转角(°)', type: 'number', default: 0 },
+        { name: 'clearance', label: '额外净距', type: 'number', default: 0 },
+        { name: 'includeSelfRadius', label: '含本筋半径', type: 'boolean', default: true },
+        { name: 'bendRadius', label: '弯弧半径(0=继承)', type: 'number', default: 0 },
+        { name: 'contactLength', label: '贴靠平段长', type: 'number', default: 0 },
+      ];
+      if (exitMode === 'angle') {
+        return [...base, { name: 'exitAngle', label: '折离角(°)', type: 'number', default: 45 }];
+      }
+      return base;
+    },
+    outputs: [
+      { name: 'path', label: '路径', type: 'rebarPath' },
+      { name: 'touchPoint', label: '贴靠点', type: 'point' },
+      { name: 'endPoint', label: '末端点', type: 'point' },
+    ],
+    defaultProps: { exitMode: 'symmetric', tangentSide: 'alongRay' },
+    evaluate: (inputs, node) => {
+      const path = rebarPathInput(inputs, 'path', '路径');
+      const geometry = asList(inputs.geometry as Geometry | Geometry[] | undefined);
+      const exitMode = String(node.data.props?.exitMode ?? 'symmetric') as TangentBendExitMode;
+      const tangentSide = String(node.data.props?.tangentSide ?? 'alongRay') as RayTangentSide;
+      return appendTangentBendSegment(path, {
+        geometry,
+        turnAngle: numberInput(inputs, 'turnAngle', '来向转角'),
+        clearance: numberInput(inputs, 'clearance', '额外净距'),
+        includeSelfRadius: Boolean(inputs.includeSelfRadius),
+        bendRadius: numberInput(inputs, 'bendRadius', '弯弧半径'),
+        contactLength: numberInput(inputs, 'contactLength', '贴靠平段长'),
+        exitMode,
+        exitAngle: exitMode === 'angle' ? numberInput(inputs, 'exitAngle', '折离角') : undefined,
+        tangentSide,
+      });
+    },
+  },
+  {
+    kind: 'seg.joinPaths',
+    label: '路径合并',
+    category: '钢筋段落',
+    inputs: [
+      { name: 'pathA', label: '路径 A', type: 'rebarPath' },
+      { name: 'pathB', label: '路径 B', type: 'rebarPath' },
+    ],
+    outputs: [{ name: 'path', label: '合并路径', type: 'rebarPath' }],
+    defaultProps: { mode: 'auto' },
+    evaluate: (inputs, node) => {
+      const pathA = rebarPathInput(inputs, 'pathA', '路径 A');
+      const pathB = rebarPathInput(inputs, 'pathB', '路径 B');
+      const mode = String(node.data.props?.mode ?? 'auto') as JoinPathsMode;
+      return { path: joinRebarPaths(pathA, pathB, mode) };
+    },
+  },
+  {
     kind: 'output.rebar',
     label: '钢筋组输出',
     category: '输出',
     inputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
     outputs: [{ name: 'result', label: '结果', type: 'rebarList' }],
     evaluate: (inputs, node, ctx) => {
-      const source = rebarListInput(inputs, 'rebars', '钢筋');
+      const source = rebarListInput(inputs, 'rebars', '钢筋', node.id);
       const rebars = source.map((r, i) => ({
         ...r,
         id: `${ctx.item.id}:${node.id}:${i}`,
@@ -1014,8 +1728,16 @@ export function canConnect(sourceType: ValueType, targetType: ValueType): boolea
   if (sourceType === 'number' && targetType === 'numberList') return true;
   if (sourceType === 'rebar' && targetType === 'rebarList') return true;
   if (
+    sourceType === 'rebarPath' &&
+    ['rebar', 'rebarList', 'chain'].includes(targetType)
+  ) {
+    return true;
+  }
+  if (
     targetType === 'geometry' &&
-    ['construction', 'loop', 'chain', 'curve', 'rebar', 'rebarList'].includes(sourceType)
+    ['construction', 'loop', 'chain', 'curve', 'rebar', 'rebarList', 'rebarPath'].includes(
+      sourceType,
+    )
   ) {
     return true;
   }

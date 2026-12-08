@@ -19,9 +19,9 @@ const fmt = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
 function arcSegmentPath(arc: ArcCurve, view: View): string {
   const r = arc.radius * view.scale;
-  const sweepFlag = arc.sweep > 0 ? 1 : 0;
+  // 模型坐标 Y 轴向上、SVG 屏幕坐标 Y 轴向下，翻转 Y 后逆时针(sweep > 0)在屏幕上对应 sweepFlag = 0
+  const sweepFlag = arc.sweep > 0 ? 0 : 1;
   const full = Math.abs(arc.sweep) >= Math.PI * 2 - 1e-7;
-  const start = toScreen(arcPoint(arc, 0), view);
   const end = toScreen(arcPoint(arc, 1), view);
   if (full) {
     const mid = toScreen(arcPoint(arc, 0.5), view);
