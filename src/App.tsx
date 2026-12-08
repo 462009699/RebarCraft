@@ -4,6 +4,7 @@ import { GraphEditor } from './components/GraphEditor';
 import { Inspector } from './components/Inspector';
 import { ObjectList } from './components/ObjectList';
 import { StatusBar } from './components/StatusBar';
+import { TemplateLibrary } from './components/TemplateLibrary';
 import { TopBar } from './components/TopBar';
 import { saveState, useAppStore } from './store';
 
@@ -12,6 +13,7 @@ export default function App() {
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const view = useAppStore((s) => s.view);
   const resolvedTheme = useAppStore((s) => s.resolvedTheme);
+  const toast = useAppStore((s) => s.toast);
   const selectedItem = items.find((i) => i.id === selectedItemId);
 
   useEffect(() => {
@@ -64,6 +66,12 @@ export default function App() {
         <Inspector />
       </div>
       <StatusBar />
+      <TemplateLibrary />
+      {toast ? (
+        <div className="toast-bar" role="status">
+          {toast}
+        </div>
+      ) : null}
     </div>
   );
 }

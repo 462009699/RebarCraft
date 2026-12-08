@@ -1,5 +1,6 @@
-import { useRef } from 'react';
-import { downloadRebarGroup, useAppStore } from '../store';
+import { useState } from 'react';
+import { useAppStore } from '../store';
+import { saveItemToLibrary } from '../templates';
 import type { Item } from '../model';
 
 export function ObjectList() {
@@ -10,11 +11,17 @@ export function ObjectList() {
   const selectItem = useAppStore((s) => s.selectItem);
   const openGraph = useAppStore((s) => s.openGraph);
   const addRebarGroup = useAppStore((s) => s.addRebarGroup);
-  const importRebarGroup = useAppStore((s) => s.importRebarGroup);
-  const setNotice = useAppStore((s) => s.setNotice);
+  const showToast = useAppStore((s) => s.showToast);
   const deleteItem = useAppStore((s) => s.deleteItem);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const reorderItems = useAppStore((s) => s.reorderItems);
+  const openTemplates = useAppStore((s) => s.openTemplates);
+
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    place: 'before' | 'after';
+  } | null>(null);
 
   const construction = items.find((i) => i.kind === 'construction');
   const groups = items.filter((i) => i.kind === 'rebar');
@@ -30,6 +37,15 @@ export function ObjectList() {
       }),
     ).length;
 
+  const saveToLibrary = async (item: Item) => {
+    try {
+      const meta = await saveItemToLibrary(item.id);
+      showToast(`已保存到模板库：${meta.name}`);
+    } catch (e) {
+      showToast(`保存模板失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   const renderItem = (item: Item) => {
     const result = results[item.id];
     const errors = result?.issues.filter((i) => i.severity === 'error').length ?? 0;
@@ -37,13 +53,59 @@ export function ObjectList() {
     const count = item.kind === 'rebar' ? result?.rebars?.length ?? 0 : undefined;
     const pending = Boolean(dirty[item.id]);
     const referenced = refCount(item);
+    const isRebar = item.kind === 'rebar';
     return (
       <div
         key={item.id}
-        className={`object-row ${selectedItemId === item.id ? 'active' : ''} ${item.visible ? '' : 'is-hidden'}`}
+        className={`object-row ${selectedItemId === item.id ? 'active' : ''} ${
+          item.visible ? '' : 'is-hidden'
+        } ${dragId === item.id ? 'is-dragging' : ''} ${
+          dropTarget?.id === item.id ? `drop-${dropTarget.place}` : ''
+        }`}
+        draggable={isRebar}
+        onDragStart={
+          isRebar
+            ? (e) => {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', item.id);
+                setDragId(item.id);
+              }
+            : undefined
+        }
+        onDragEnd={
+          isRebar
+            ? () => {
+                setDragId(null);
+                setDropTarget(null);
+              }
+            : undefined
+        }
+        onDragOver={(e) => {
+          if (!dragId || dragId === item.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const rect = e.currentTarget.getBoundingClientRect();
+          const place: 'before' | 'after' =
+            e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+          if (!dropTarget || dropTarget.id !== item.id || dropTarget.place !== place) {
+            setDropTarget({ id: item.id, place });
+          }
+        }}
+        onDrop={(e) => {
+          if (!dragId || dragId === item.id) return;
+          e.preventDefault();
+          const place = dropTarget?.id === item.id ? dropTarget.place : 'after';
+          reorderItems(dragId, item.id, place);
+          setDragId(null);
+          setDropTarget(null);
+        }}
         onClick={() => selectItem(item.id)}
         onDoubleClick={() => openGraph(item.id)}
-        title={item.kind === 'construction' ? '构造线（固定第一项）' : '双击编辑节点图'}
+        title={
+          item.kind === 'construction'
+            ? '构造线（固定第一项）'
+            : '双击编辑节点图 · 拖动调整顺序'
+        }
       >
         <span
           className="object-color"
@@ -77,10 +139,10 @@ export function ObjectList() {
           <>
             <button
               className="icon-button"
-              title="保存钢筋组模板"
+              title="保存到钢筋模板库"
               onClick={(e) => {
                 e.stopPropagation();
-                downloadRebarGroup(item.id);
+                void saveToLibrary(item);
               }}
             >
               ↓
@@ -122,28 +184,11 @@ export function ObjectList() {
         </button>
         <button
           className="import-group-button"
-          onClick={() => fileRef.current?.click()}
-          title="从已保存的钢筋组模板文件导入复用"
+          onClick={openTemplates}
+          title="打开钢筋模板库（导入 / 上传 / 下载 / 删除）"
         >
           导入模板
         </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".json,application/json"
-          className="hidden-file"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            try {
-              const text = await file.text();
-              importRebarGroup(JSON.parse(text));
-            } catch {
-              setNotice('导入钢筋组失败：JSON 解析错误');
-            }
-            e.target.value = '';
-          }}
-        />
       </div>
     </aside>
   );

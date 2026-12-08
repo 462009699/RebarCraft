@@ -46,6 +46,7 @@ export type GraphClipboard = {
 const MAX_HISTORY = 60;
 const COALESCE_MS = 700;
 let lastRecord: { itemId: string; key: string; time: number } | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export interface AppState {
   items: Item[];
@@ -59,6 +60,8 @@ export interface AppState {
   view: 'canvas' | 'graph';
   fitTick: number;
   notice: string | null;
+  toast: string | null;
+  templatesOpen: boolean;
 
   history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
   clipboard: GraphClipboard | null;
@@ -74,6 +77,9 @@ export interface AppState {
   runAll: () => void;
   requestFit: () => void;
   setNotice: (message: string | null) => void;
+  showToast: (message: string) => void;
+  openTemplates: () => void;
+  closeTemplates: () => void;
 
   updateGraph: (
     itemId: string,
@@ -100,6 +106,7 @@ export interface AppState {
 
   addRebarGroup: () => void;
   deleteItem: (id: string) => void;
+  reorderItems: (dragId: string, targetId: string, place: 'before' | 'after') => void;
   updateItemMeta: (id: string, patch: Partial<Pick<Item, 'name' | 'color' | 'visible'>>) => void;
 
   resetSample: () => void;
@@ -212,21 +219,49 @@ export function buildRebarGroupExport(itemId: string): RebarGroupExport | null {
   };
 }
 
-export function downloadRebarGroup(itemId: string): boolean {
-  const payload = buildRebarGroupExport(itemId);
-  if (!payload) return false;
-  const safeName = payload.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'rebar-group';
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json',
+/**
+ * 清理已失效的引用：目标对象不存在、不是钢筋组，或已排到当前对象之后。
+ * 失效的引用会清空为「未选择」，由用户重新选择。
+ */
+function clearInvalidRefs(items: Item[]): Item[] {
+  const indexById = new Map(items.map((item, index) => [item.id, index]));
+  const isEarlier = (id: string, currentIndex: number) => {
+    const index = indexById.get(id);
+    return index !== undefined && index < currentIndex;
+  };
+  const isEarlierRebar = (id: string, currentIndex: number) =>
+    isEarlier(id, currentIndex) && items[indexById.get(id) as number].kind === 'rebar';
+  return items.map((item, currentIndex) => {
+    let itemChanged = false;
+    const nodes = item.graph.nodes.map((node) => {
+      const kind = node.data.kind;
+      if (!kind.startsWith('ref.') || kind === 'ref.construction') return node;
+      const props = { ...node.data.props };
+      let nodeChanged = false;
+      if (kind === 'ref.rebarGroups') {
+        const ids = Array.isArray(props.targetItemIds)
+          ? props.targetItemIds.map((id: unknown) => String(id))
+          : [];
+        const valid = ids.filter((id: string) => isEarlierRebar(id, currentIndex));
+        if (valid.length !== ids.length) {
+          props.targetItemIds = valid;
+          nodeChanged = true;
+        }
+      } else {
+        const targetId = String(props.targetItemId ?? '');
+        const valid = kind === 'ref.param' ? isEarlier(targetId, currentIndex) : isEarlierRebar(targetId, currentIndex);
+        if (targetId && !valid) {
+          props.targetItemId = '';
+          if (kind === 'ref.param') props.paramKey = '';
+          nodeChanged = true;
+        }
+      }
+      if (!nodeChanged) return node;
+      itemChanged = true;
+      return { ...node, data: { ...node.data, props } };
+    });
+    return itemChanged ? { ...item, graph: { ...item.graph, nodes } } : item;
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeName}.rebar.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  useAppStore.getState().setNotice(`已导出钢筋组「${payload.name}」`);
-  return true;
 }
 
 function computeDirty(
@@ -425,6 +460,8 @@ export const useAppStore = create<AppState>((set, get) => {
     view: 'canvas',
     fitTick: 0,
     notice: null,
+    toast: null,
+    templatesOpen: false,
     history: {},
     clipboard: null,
     pasteCount: 0,
@@ -490,6 +527,15 @@ export const useAppStore = create<AppState>((set, get) => {
         }, 2600);
       }
     },
+    showToast: (message) => {
+      if (toastTimer) clearTimeout(toastTimer);
+      set({ toast: message });
+      toastTimer = setTimeout(() => {
+        if (get().toast === message) set({ toast: null });
+      }, 3200);
+    },
+    openTemplates: () => set({ templatesOpen: true }),
+    closeTemplates: () => set({ templatesOpen: false }),
 
     updateGraph: (itemId, updater, options = {}) => {
       const { evaluate = true, history = true, coalesceKey } = options;
@@ -820,7 +866,7 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         if (!ok) return;
       }
-      const items = get().items.filter((i) => i.id !== id);
+      const items = clearInvalidRefs(get().items.filter((i) => i.id !== id));
       const results = evaluateAll(items);
       const constructionId =
         items.find((i) => i.kind === 'construction')?.id ?? items[0]?.id ?? '';
@@ -832,6 +878,23 @@ export const useAppStore = create<AppState>((set, get) => {
         selectedNodeId: null,
         view: 'canvas',
       });
+    },
+
+    reorderItems: (dragId, targetId, place) => {
+      const items = get().items;
+      const moving = items.find((i) => i.id === dragId);
+      const target = items.find((i) => i.id === targetId);
+      if (!moving || !target || moving.id === target.id || moving.kind !== 'rebar') return;
+      const rest = items.filter((i) => i.id !== dragId);
+      const targetIndex = rest.findIndex((i) => i.id === targetId);
+      if (targetIndex < 0) return;
+      let insertIndex = targetIndex + (place === 'after' ? 1 : 0);
+      // 构造线始终固定在第一项
+      if (target.kind === 'construction' && place === 'before') insertIndex = targetIndex + 1;
+      const next = [...rest.slice(0, insertIndex), moving, ...rest.slice(insertIndex)];
+      const cleaned = clearInvalidRefs(next);
+      commit(cleaned, dragId);
+      set({ history: {} });
     },
 
     updateItemMeta: (id, patch) => {

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { GraphNode, Item } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
 import { exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
-import { downloadRebarGroup, useAppStore } from '../store';
+import { useAppStore } from '../store';
+import { saveItemToLibrary } from '../templates';
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -99,6 +100,8 @@ function ItemInspector({ item }: { item: Item }) {
   const selectNode = useAppStore((s) => s.selectNode);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
+  const showToast = useAppStore((s) => s.showToast);
+  const [savingTemplate, setSavingTemplate] = useState(false);
 
   const result = results[item.id];
   const params = item.graph.nodes
@@ -145,10 +148,21 @@ function ItemInspector({ item }: { item: Item }) {
         {item.kind === 'rebar' ? (
           <button
             className="ghost-button compact-button"
-            onClick={() => downloadRebarGroup(item.id)}
-            title="单独保存此钢筋组节点图，方便复用"
+            disabled={savingTemplate}
+            onClick={async () => {
+              setSavingTemplate(true);
+              try {
+                const meta = await saveItemToLibrary(item.id);
+                showToast(`已保存到模板库：${meta.name}`);
+              } catch (e) {
+                showToast(`保存模板失败：${e instanceof Error ? e.message : String(e)}`);
+              } finally {
+                setSavingTemplate(false);
+              }
+            }}
+            title="保存到钢筋模板库，方便复用"
           >
-            保存模板
+            {savingTemplate ? '保存中…' : '保存模板'}
           </button>
         ) : null}
       </div>
