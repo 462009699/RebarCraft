@@ -2,10 +2,35 @@ import { addEdge, applyEdgeChanges, applyNodeChanges, type Connection, type Edge
 import { create } from 'zustand';
 import { evaluateAll } from './engine';
 import { defaultPropsFor, defaultValuesFor, getNodeDef, getNodeInputs } from './nodes';
-import type { GraphEdge, GraphNode, Item, ItemResult } from './model';
+import type { Construction, GraphEdge, GraphNode, Item, ItemResult } from './model';
 import defaultProject from './defaultProject.json';
+import type {
+  AppMode,
+  CapBeamEditingTarget,
+  CapBeamEntity,
+  CapBeamEntityKind,
+  CapBeamEvaluation,
+  CapBeamParams,
+  CapBeamProject,
+  CapBeamProjectExport,
+  CapBeamSelectedTarget,
+  PlacementConfig,
+} from './capbeamModel';
+import {
+  buildCapBeamElevationLoop,
+  buildCapBeamSectionLoop,
+  evaluateCapBeamProject,
+  makeCapBeamElevationConstructionItem,
+  makeCapBeamSectionConstructionItem,
+} from './capbeamGeometry';
+import {
+  createDefaultCapBeamProject,
+  createStarterSkeleton,
+  createStarterStirrup,
+} from './capbeamDefault';
 
 const STORAGE_KEY = 'rebar-node-proto-v4';
+const CAPBEAM_STORAGE_KEY = 'rebar-capbeam-v1';
 const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f472b6'];
 
 export type EvalMode = 'auto' | 'manual';
@@ -48,7 +73,21 @@ const COALESCE_MS = 700;
 let lastRecord: { itemId: string; key: string; time: number } | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
+export interface FreeSnapshot {
+  items: Item[];
+  evaluationMode: EvalMode;
+  results: Record<string, ItemResult>;
+  dirty: Record<string, boolean>;
+  selectedItemId: string;
+  selectedNodeId: string | null;
+  view: 'canvas' | 'graph';
+  history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
+}
+
 export interface AppState {
+  appMode: AppMode;
+  freeSnapshot: FreeSnapshot;
+
   items: Item[];
   evaluationMode: EvalMode;
   themeMode: ThemeMode;
@@ -66,6 +105,43 @@ export interface AppState {
   history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
   clipboard: GraphClipboard | null;
   pasteCount: number;
+
+  capBeam: CapBeamProject;
+  capBeamEvaluated: CapBeamEvaluation;
+  capBeamSelected: CapBeamSelectedTarget;
+  capBeamEditing: CapBeamEditingTarget;
+  capBeamFitTick: number;
+  capBeamDirty: boolean;
+
+  setAppMode: (mode: AppMode) => void;
+  updateCapBeamParams: (patch: Partial<CapBeamParams>) => void;
+  updateCapBeamMeta: (patch: Partial<Pick<CapBeamProject, 'name'>>) => void;
+  setCapBeamSectionX: (x: number) => void;
+  selectCapBeamTarget: (target: CapBeamSelectedTarget) => void;
+  addCapBeamSkeleton: () => void;
+  addCapBeamStirrup: () => void;
+  duplicateCapBeamEntity: (kind: CapBeamEntityKind, id: string) => void;
+  deleteCapBeamEntity: (kind: CapBeamEntityKind, id: string) => void;
+  updateCapBeamEntityMeta: (
+    kind: CapBeamEntityKind,
+    id: string,
+    patch: Partial<Pick<CapBeamEntity, 'name' | 'color' | 'visible'>>,
+  ) => void;
+  updateCapBeamEntityPlacement: (
+    kind: CapBeamEntityKind,
+    id: string,
+    patch: Partial<PlacementConfig>,
+  ) => void;
+  enterCapBeamEntityEdit: (
+    kind: CapBeamEntityKind,
+    id: string,
+    initialGroupId?: string,
+    openGraphView?: boolean,
+  ) => void;
+  exitCapBeamEntityEdit: () => void;
+  requestCapBeamFit: () => void;
+  resetCapBeamSample: () => void;
+  importCapBeamState: (raw: unknown) => boolean;
 
   selectItem: (id: string) => void;
   openGraph: (id: string) => void;
@@ -167,6 +243,77 @@ export function saveState(items: Item[], mode: EvalMode) {
   } catch {
     // localStorage 不可用时静默失败
   }
+}
+
+function cleanCapBeamProject(project: CapBeamProject): CapBeamProject {
+  return {
+    version: 1,
+    name: String(project.name || '盖梁布筋'),
+    evaluationMode: project.evaluationMode === 'manual' ? 'manual' : 'auto',
+    params: { ...project.params },
+    sectionX: Number(project.sectionX ?? project.params.length / 2),
+    skeletons: project.skeletons.map((sk) => ({
+      ...sk,
+      rebarGroups: cleanItems(sk.rebarGroups),
+      placement: { ...sk.placement },
+    })),
+    stirrups: project.stirrups.map((st) => ({
+      ...st,
+      rebarGroups: cleanItems(st.rebarGroups),
+      placement: { ...st.placement },
+    })),
+  };
+}
+
+export function saveCapBeamState(project: CapBeamProject) {
+  try {
+    localStorage.setItem(CAPBEAM_STORAGE_KEY, JSON.stringify(cleanCapBeamProject(project)));
+  } catch {
+    // localStorage 不可用时静默失败
+  }
+}
+
+function loadSavedCapBeam(): CapBeamProject | null {
+  try {
+    const raw = localStorage.getItem(CAPBEAM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CapBeamProject>;
+    if (!parsed || !parsed.params || !Array.isArray(parsed.skeletons) || !Array.isArray(parsed.stirrups)) {
+      return null;
+    }
+    const normalizeEntities = (list: CapBeamEntity[], kind: CapBeamEntityKind): CapBeamEntity[] =>
+      list.map((e) => ({
+        ...e,
+        kind,
+        rebarGroups: cleanItems(e.rebarGroups ?? []).map((g) => ({ ...g, kind: 'rebar' })),
+      }));
+    const L = Number(parsed.params.length) || 12100;
+    return {
+      version: 1,
+      name: String(parsed.name || '盖梁布筋'),
+      evaluationMode: parsed.evaluationMode === 'manual' ? 'manual' : 'auto',
+      params: {
+        length: Number(parsed.params.length ?? 12100),
+        height: Number(parsed.params.height ?? 1800),
+        chamferWidth: Number(parsed.params.chamferWidth ?? 1300),
+        chamferHeight: Number(parsed.params.chamferHeight ?? 1000),
+        width: Number(parsed.params.width ?? 2400),
+      },
+      sectionX: Math.max(0, Math.min(L, Number(parsed.sectionX ?? L / 2))),
+      skeletons: normalizeEntities(parsed.skeletons, 'skeleton'),
+      stirrups: normalizeEntities(parsed.stirrups, 'stirrup'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildCapBeamExport(): CapBeamProjectExport {
+  return {
+    version: 1,
+    kind: 'capbeam-project',
+    project: cleanCapBeamProject(useAppStore.getState().capBeam),
+  };
 }
 
 function loadSaved(): { items: Item[]; evaluationMode: EvalMode } | null {
@@ -419,18 +566,97 @@ const initialMode: EvalMode = saved?.evaluationMode ?? defaultState.evaluationMo
 const initialThemeMode = loadThemeMode();
 const initialConstructionId =
   initialItems.find((i) => i.kind === 'construction')?.id ?? initialItems[0]?.id ?? '';
+const initialFreeResults = evaluateAll(initialItems);
+const initialFreeSnapshot: FreeSnapshot = {
+  items: initialItems,
+  evaluationMode: initialMode,
+  results: initialFreeResults,
+  dirty: {},
+  selectedItemId: initialConstructionId,
+  selectedNodeId: null,
+  view: 'canvas',
+  history: {},
+};
+const initialCapBeam = loadSavedCapBeam() ?? createDefaultCapBeamProject();
+const initialCapBeamEvaluated = evaluateCapBeamProject(initialCapBeam);
+
+function getCapBeamOverrideConstruction(
+  project: CapBeamProject,
+  editing: CapBeamEditingTarget,
+): Construction | undefined {
+  if (!editing) return undefined;
+  return {
+    outer:
+      editing.kind === 'skeleton'
+        ? buildCapBeamElevationLoop(project.params)
+        : buildCapBeamSectionLoop(project.params, project.sectionX),
+  };
+}
+
+function getCapBeamVirtualConstructionItem(
+  project: CapBeamProject,
+  editing: NonNullable<CapBeamEditingTarget>,
+): Item {
+  return editing.kind === 'skeleton'
+    ? makeCapBeamElevationConstructionItem(project.params)
+    : makeCapBeamSectionConstructionItem(project.params, project.sectionX);
+}
+
+function syncGroupsIntoCapBeam(
+  project: CapBeamProject,
+  editing: NonNullable<CapBeamEditingTarget>,
+  items: Item[],
+): CapBeamProject {
+  const groups = items.filter((i) => i.kind === 'rebar');
+  if (editing.kind === 'skeleton') {
+    return {
+      ...project,
+      skeletons: project.skeletons.map((s) =>
+        s.id === editing.id ? { ...s, rebarGroups: groups } : s,
+      ),
+    };
+  }
+  return {
+    ...project,
+    stirrups: project.stirrups.map((st) =>
+      st.id === editing.id ? { ...st, rebarGroups: groups } : st,
+    ),
+  };
+}
 
 export const useAppStore = create<AppState>((set, get) => {
   const commit = (items: Item[], editedId: string, evaluate = true) => {
+    const state = get();
+    const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
+    const nextCapBeam = editing ? syncGroupsIntoCapBeam(state.capBeam, editing, items) : state.capBeam;
+
     if (!evaluate) {
-      set({ items });
+      set({ items, capBeam: nextCapBeam });
       return;
     }
-    if (get().evaluationMode === 'auto') {
-      const results = evaluateAll(items);
-      set({ items, results, dirty: {} });
+
+    if (state.evaluationMode === 'auto') {
+      const override = editing ? getCapBeamOverrideConstruction(nextCapBeam, editing) : undefined;
+      const results = evaluateAll(items, override);
+      if (editing) {
+        set({
+          items,
+          capBeam: nextCapBeam,
+          capBeamEvaluated: evaluateCapBeamProject(nextCapBeam),
+          capBeamDirty: false,
+          results,
+          dirty: {},
+        });
+      } else {
+        set({ items, results, dirty: {} });
+      }
     } else {
-      set({ items, dirty: computeDirty(items, editedId, get().dirty) });
+      set({
+        items,
+        capBeam: nextCapBeam,
+        capBeamDirty: editing ? true : state.capBeamDirty,
+        dirty: computeDirty(items, editedId, state.dirty),
+      });
     }
   };
 
@@ -441,19 +667,83 @@ export const useAppStore = create<AppState>((set, get) => {
       state.selectedNodeId && graph.nodes.some((n) => n.id === state.selectedNodeId)
         ? state.selectedNodeId
         : null;
+    const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
+    const nextCapBeam = editing ? syncGroupsIntoCapBeam(state.capBeam, editing, items) : state.capBeam;
+
     if (state.evaluationMode === 'auto') {
-      set({ items, selectedNodeId, results: evaluateAll(items), dirty: {} });
+      const override = editing ? getCapBeamOverrideConstruction(nextCapBeam, editing) : undefined;
+      const results = evaluateAll(items, override);
+      if (editing) {
+        set({
+          items,
+          capBeam: nextCapBeam,
+          capBeamEvaluated: evaluateCapBeamProject(nextCapBeam),
+          capBeamDirty: false,
+          selectedNodeId,
+          results,
+          dirty: {},
+        });
+      } else {
+        set({ items, selectedNodeId, results, dirty: {} });
+      }
     } else {
-      set({ items, selectedNodeId, dirty: computeDirty(items, itemId, state.dirty) });
+      set({
+        items,
+        capBeam: nextCapBeam,
+        capBeamDirty: editing ? true : state.capBeamDirty,
+        selectedNodeId,
+        dirty: computeDirty(items, itemId, state.dirty),
+      });
+    }
+  };
+
+  const commitCapBeam = (nextCapBeam: CapBeamProject, forceEvaluate = false) => {
+    const state = get();
+    const shouldEval = forceEvaluate || nextCapBeam.evaluationMode === 'auto';
+    if (shouldEval) {
+      const capBeamEvaluated = evaluateCapBeamProject(nextCapBeam);
+      if (state.appMode === 'capbeam' && state.capBeamEditing) {
+        const cItem = getCapBeamVirtualConstructionItem(nextCapBeam, state.capBeamEditing);
+        const groups = state.items.filter((i) => i.kind === 'rebar');
+        const nextItems = [cItem, ...groups];
+        const override = getCapBeamOverrideConstruction(nextCapBeam, state.capBeamEditing);
+        const results = evaluateAll(nextItems, override);
+        set({
+          capBeam: nextCapBeam,
+          capBeamEvaluated,
+          capBeamDirty: false,
+          items: nextItems,
+          results,
+          dirty: {},
+        });
+      } else {
+        set({ capBeam: nextCapBeam, capBeamEvaluated, capBeamDirty: false });
+      }
+    } else {
+      if (state.appMode === 'capbeam' && state.capBeamEditing) {
+        const cItem = getCapBeamVirtualConstructionItem(nextCapBeam, state.capBeamEditing);
+        const groups = state.items.filter((i) => i.kind === 'rebar');
+        const nextItems = [cItem, ...groups];
+        set({
+          capBeam: nextCapBeam,
+          capBeamDirty: true,
+          items: nextItems,
+          dirty: computeDirty(nextItems, 'construction', state.dirty),
+        });
+      } else {
+        set({ capBeam: nextCapBeam, capBeamDirty: true });
+      }
     }
   };
 
   return {
+    appMode: 'home',
+    freeSnapshot: initialFreeSnapshot,
     items: initialItems,
     evaluationMode: initialMode,
     themeMode: initialThemeMode,
     resolvedTheme: resolveTheme(initialThemeMode),
-    results: evaluateAll(initialItems),
+    results: initialFreeResults,
     dirty: {},
     selectedItemId: initialConstructionId,
     selectedNodeId: null,
@@ -466,10 +756,330 @@ export const useAppStore = create<AppState>((set, get) => {
     clipboard: null,
     pasteCount: 0,
 
+    capBeam: initialCapBeam,
+    capBeamEvaluated: initialCapBeamEvaluated,
+    capBeamSelected: { kind: 'outline' },
+    capBeamEditing: null,
+    capBeamFitTick: 0,
+    capBeamDirty: false,
+
+    setAppMode: (mode) => {
+      const state = get();
+      if (mode === state.appMode) return;
+      let freeSnapshot = state.freeSnapshot;
+      if (state.appMode === 'free') {
+        freeSnapshot = {
+          items: state.items,
+          evaluationMode: state.evaluationMode,
+          results: state.results,
+          dirty: state.dirty,
+          selectedItemId: state.selectedItemId,
+          selectedNodeId: state.selectedNodeId,
+          view: state.view,
+          history: state.history,
+        };
+      }
+      if (mode === 'free') {
+        set({
+          appMode: 'free',
+          freeSnapshot,
+          capBeamEditing: null,
+          items: freeSnapshot.items,
+          evaluationMode: freeSnapshot.evaluationMode,
+          results: freeSnapshot.results,
+          dirty: freeSnapshot.dirty,
+          selectedItemId: freeSnapshot.selectedItemId,
+          selectedNodeId: freeSnapshot.selectedNodeId,
+          view: freeSnapshot.view,
+          history: freeSnapshot.history,
+        });
+      } else if (mode === 'capbeam') {
+        const evaluated = state.capBeamDirty
+          ? state.capBeamEvaluated
+          : evaluateCapBeamProject(state.capBeam);
+        set({
+          appMode: 'capbeam',
+          freeSnapshot,
+          capBeamEditing: null,
+          capBeamEvaluated: evaluated,
+          evaluationMode: state.capBeam.evaluationMode,
+          selectedNodeId: null,
+          view: 'canvas',
+        });
+      } else {
+        set({
+          appMode: 'home',
+          freeSnapshot,
+          capBeamEditing: null,
+          selectedNodeId: null,
+        });
+      }
+    },
+
+    updateCapBeamParams: (patch) => {
+      const state = get();
+      const nextParams = { ...state.capBeam.params, ...patch };
+      const maxLen = Math.max(1, Number(nextParams.length) || 1);
+      const nextSectionX = Math.max(0, Math.min(maxLen, state.capBeam.sectionX));
+      commitCapBeam({
+        ...state.capBeam,
+        params: nextParams,
+        sectionX: nextSectionX,
+      });
+    },
+
+    updateCapBeamMeta: (patch) => {
+      set({ capBeam: { ...get().capBeam, ...patch } });
+    },
+
+    setCapBeamSectionX: (x) => {
+      const state = get();
+      const clamped = Math.max(0, Math.min(Math.max(1, state.capBeam.params.length), x));
+      const nextCapBeam = { ...state.capBeam, sectionX: clamped };
+      const capBeamEvaluated = evaluateCapBeamProject(nextCapBeam);
+      if (state.appMode === 'capbeam' && state.capBeamEditing?.kind === 'stirrup') {
+        const cItem = getCapBeamVirtualConstructionItem(nextCapBeam, state.capBeamEditing);
+        const groups = state.items.filter((i) => i.kind === 'rebar');
+        const nextItems = [cItem, ...groups];
+        const override = getCapBeamOverrideConstruction(nextCapBeam, state.capBeamEditing);
+        set({
+          capBeam: nextCapBeam,
+          capBeamEvaluated,
+          items: nextItems,
+          results: evaluateAll(nextItems, override),
+        });
+      } else {
+        set({ capBeam: nextCapBeam, capBeamEvaluated });
+      }
+    },
+
+    selectCapBeamTarget: (target) => set({ capBeamSelected: target }),
+
+    addCapBeamSkeleton: () => {
+      const state = get();
+      const list = state.capBeam.skeletons;
+      const color = REBAR_COLORS[(list.length + 1) % REBAR_COLORS.length];
+      const entity = createStarterSkeleton(list.length + 1, color);
+      const nextCapBeam: CapBeamProject = {
+        ...state.capBeam,
+        skeletons: [...list, entity],
+      };
+      commitCapBeam(nextCapBeam);
+      set({ capBeamSelected: { kind: 'skeleton', id: entity.id } });
+    },
+
+    addCapBeamStirrup: () => {
+      const state = get();
+      const list = state.capBeam.stirrups;
+      const color = REBAR_COLORS[list.length % REBAR_COLORS.length];
+      const entity = createStarterStirrup(list.length + 1, color);
+      const nextCapBeam: CapBeamProject = {
+        ...state.capBeam,
+        stirrups: [...list, entity],
+      };
+      commitCapBeam(nextCapBeam);
+      set({ capBeamSelected: { kind: 'stirrup', id: entity.id } });
+    },
+
+    duplicateCapBeamEntity: (kind, id) => {
+      const state = get();
+      const sourceList = kind === 'skeleton' ? state.capBeam.skeletons : state.capBeam.stirrups;
+      const src = sourceList.find((e) => e.id === id);
+      if (!src) return;
+      const newId = `${kind === 'skeleton' ? 'sk' : 'st'}_${uid().slice(0, 8)}`;
+      const clonedGroups: Item[] = cleanItems(src.rebarGroups).map((g) => {
+        const gid = `g_${uid().slice(0, 8)}`;
+        return {
+          ...g,
+          id: gid,
+          graph: {
+            ...g.graph,
+            nodes: g.graph.nodes.map((n) => ({ ...n, data: { ...n.data, itemId: gid } })),
+          },
+        };
+      });
+      const copy: CapBeamEntity = {
+        ...src,
+        id: newId,
+        name: `${src.name} 副本`,
+        color: REBAR_COLORS[(sourceList.length + 2) % REBAR_COLORS.length],
+        rebarGroups: clonedGroups,
+        placement: { ...src.placement },
+      };
+      const nextCapBeam: CapBeamProject =
+        kind === 'skeleton'
+          ? { ...state.capBeam, skeletons: [...state.capBeam.skeletons, copy] }
+          : { ...state.capBeam, stirrups: [...state.capBeam.stirrups, copy] };
+      commitCapBeam(nextCapBeam);
+      set({ capBeamSelected: { kind, id: newId } });
+    },
+
+    deleteCapBeamEntity: (kind, id) => {
+      const state = get();
+      const nextCapBeam: CapBeamProject =
+        kind === 'skeleton'
+          ? { ...state.capBeam, skeletons: state.capBeam.skeletons.filter((s) => s.id !== id) }
+          : { ...state.capBeam, stirrups: state.capBeam.stirrups.filter((s) => s.id !== id) };
+      commitCapBeam(nextCapBeam);
+      if (state.capBeamSelected.kind === kind && state.capBeamSelected.id === id) {
+        set({ capBeamSelected: { kind: 'outline' } });
+      }
+      if (state.capBeamEditing?.kind === kind && state.capBeamEditing.id === id) {
+        set({ capBeamEditing: null });
+      }
+    },
+
+    updateCapBeamEntityMeta: (kind, id, patch) => {
+      const state = get();
+      const mapList = (list: CapBeamEntity[]) =>
+        list.map((e) => (e.id === id ? { ...e, ...patch } : e));
+      const nextCapBeam: CapBeamProject =
+        kind === 'skeleton'
+          ? { ...state.capBeam, skeletons: mapList(state.capBeam.skeletons) }
+          : { ...state.capBeam, stirrups: mapList(state.capBeam.stirrups) };
+      if ('visible' in patch) {
+        commitCapBeam(nextCapBeam);
+      } else {
+        set({ capBeam: nextCapBeam });
+      }
+    },
+
+    updateCapBeamEntityPlacement: (kind, id, patch) => {
+      const state = get();
+      const mapList = (list: CapBeamEntity[]) =>
+        list.map((e) => (e.id === id ? { ...e, placement: { ...e.placement, ...patch } } : e));
+      const nextCapBeam: CapBeamProject =
+        kind === 'skeleton'
+          ? { ...state.capBeam, skeletons: mapList(state.capBeam.skeletons) }
+          : { ...state.capBeam, stirrups: mapList(state.capBeam.stirrups) };
+      commitCapBeam(nextCapBeam);
+    },
+
+    enterCapBeamEntityEdit: (kind, id, initialGroupId, openGraphView = false) => {
+      const state = get();
+      const entity =
+        kind === 'skeleton'
+          ? state.capBeam.skeletons.find((s) => s.id === id)
+          : state.capBeam.stirrups.find((s) => s.id === id);
+      if (!entity) return;
+      const editing: NonNullable<CapBeamEditingTarget> = { kind, id };
+      const cItem = getCapBeamVirtualConstructionItem(state.capBeam, editing);
+      const nextItems = [cItem, ...entity.rebarGroups];
+      const override = getCapBeamOverrideConstruction(state.capBeam, editing);
+      const results = evaluateAll(nextItems, override);
+      const selectedItemId =
+        initialGroupId && entity.rebarGroups.some((g) => g.id === initialGroupId)
+          ? initialGroupId
+          : entity.rebarGroups[0]?.id ?? cItem.id;
+      set({
+        appMode: 'capbeam',
+        capBeamSelected: { kind, id },
+        capBeamEditing: editing,
+        items: nextItems,
+        results,
+        dirty: {},
+        selectedItemId,
+        selectedNodeId: null,
+        view: openGraphView && selectedItemId !== cItem.id ? 'graph' : 'canvas',
+        evaluationMode: state.capBeam.evaluationMode,
+        history: {},
+      });
+    },
+
+    exitCapBeamEntityEdit: () => {
+      const state = get();
+      if (!state.capBeamEditing) return;
+      const capBeamEvaluated = state.capBeamDirty
+        ? state.capBeamEvaluated
+        : evaluateCapBeamProject(state.capBeam);
+      set({
+        capBeamEditing: null,
+        capBeamEvaluated,
+        selectedNodeId: null,
+        view: 'canvas',
+        history: {},
+      });
+    },
+
+    requestCapBeamFit: () => set({ capBeamFitTick: get().capBeamFitTick + 1 }),
+
+    resetCapBeamSample: () => {
+      const fresh = createDefaultCapBeamProject();
+      const evaluated = evaluateCapBeamProject(fresh);
+      set({
+        capBeam: fresh,
+        capBeamEvaluated: evaluated,
+        capBeamSelected: { kind: 'outline' },
+        capBeamEditing: null,
+        capBeamDirty: false,
+        evaluationMode: fresh.evaluationMode,
+        selectedNodeId: null,
+        view: 'canvas',
+        capBeamFitTick: get().capBeamFitTick + 1,
+      });
+      get().setNotice('已恢复默认盖梁工程');
+    },
+
+    importCapBeamState: (raw) => {
+      try {
+        const parsed = raw as Partial<CapBeamProjectExport> & Partial<CapBeamProject>;
+        const proj = parsed?.kind === 'capbeam-project' ? parsed.project : (parsed as CapBeamProject);
+        if (!proj || !proj.params || !Array.isArray(proj.skeletons) || !Array.isArray(proj.stirrups)) {
+          throw new Error('不是有效的盖梁工程文件');
+        }
+        const L = Number(proj.params.length) || 12100;
+        const cleanProj: CapBeamProject = {
+          version: 1,
+          name: String(proj.name || '盖梁布筋'),
+          evaluationMode: proj.evaluationMode === 'manual' ? 'manual' : 'auto',
+          params: {
+            length: Number(proj.params.length),
+            height: Number(proj.params.height),
+            chamferWidth: Number(proj.params.chamferWidth),
+            chamferHeight: Number(proj.params.chamferHeight),
+            width: Number(proj.params.width),
+          },
+          sectionX: Math.max(0, Math.min(L, Number(proj.sectionX ?? L / 2))),
+          skeletons: proj.skeletons.map((s) => ({
+            ...s,
+            kind: 'skeleton',
+            rebarGroups: cleanItems(s.rebarGroups ?? []).map((g) => ({ ...g, kind: 'rebar' })),
+          })),
+          stirrups: proj.stirrups.map((s) => ({
+            ...s,
+            kind: 'stirrup',
+            rebarGroups: cleanItems(s.rebarGroups ?? []).map((g) => ({ ...g, kind: 'rebar' })),
+          })),
+        };
+        const evaluated = evaluateCapBeamProject(cleanProj);
+        set({
+          capBeam: cleanProj,
+          capBeamEvaluated: evaluated,
+          capBeamSelected: { kind: 'outline' },
+          capBeamEditing: null,
+          capBeamDirty: false,
+          evaluationMode: cleanProj.evaluationMode,
+          selectedNodeId: null,
+          view: 'canvas',
+          capBeamFitTick: get().capBeamFitTick + 1,
+        });
+        get().setNotice('盖梁工程导入成功');
+        return true;
+      } catch (e) {
+        get().setNotice(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+    },
+
     selectItem: (id) =>
       set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' }),
-    openGraph: (id) =>
-      set({ selectedItemId: id, selectedNodeId: null, view: 'graph' }),
+    openGraph: (id) => {
+      const state = get();
+      if (state.appMode === 'capbeam' && state.capBeamEditing && id === 'construction') {
+        return;
+      }
+      set({ selectedItemId: id, selectedNodeId: null, view: 'graph' });
+    },
     selectNode: (nodeId) => {
       const state = get();
       const items = state.items.map((item) => {
@@ -494,8 +1104,19 @@ export const useAppStore = create<AppState>((set, get) => {
     },
     setView: (view) => set({ view }),
     setMode: (mode) => {
+      const state = get();
+      if (state.appMode === 'capbeam') {
+        const nextCapBeam = { ...state.capBeam, evaluationMode: mode };
+        if (mode === 'auto') {
+          commitCapBeam(nextCapBeam, true);
+          set({ evaluationMode: 'auto' });
+        } else {
+          set({ evaluationMode: 'manual', capBeam: nextCapBeam });
+        }
+        return;
+      }
       if (mode === 'auto') {
-        const results = evaluateAll(get().items);
+        const results = evaluateAll(state.items);
         set({ evaluationMode: 'auto', results, dirty: {} });
       } else {
         set({ evaluationMode: 'manual' });
@@ -515,7 +1136,19 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
     runAll: () => {
-      const results = evaluateAll(get().items);
+      const state = get();
+      if (state.appMode === 'capbeam') {
+        const capBeamEvaluated = evaluateCapBeamProject(state.capBeam);
+        if (state.capBeamEditing) {
+          const override = getCapBeamOverrideConstruction(state.capBeam, state.capBeamEditing);
+          const results = evaluateAll(state.items, override);
+          set({ results, dirty: {}, capBeamEvaluated, capBeamDirty: false });
+        } else {
+          set({ capBeamEvaluated, capBeamDirty: false });
+        }
+        return;
+      }
+      const results = evaluateAll(state.items);
       set({ results, dirty: {} });
     },
     requestFit: () => set({ fitTick: get().fitTick + 1 }),
@@ -866,12 +1499,19 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         if (!ok) return;
       }
-      const items = clearInvalidRefs(get().items.filter((i) => i.id !== id));
-      const results = evaluateAll(items);
+      const state = get();
+      const items = clearInvalidRefs(state.items.filter((i) => i.id !== id));
+      const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
+      const nextCapBeam = editing ? syncGroupsIntoCapBeam(state.capBeam, editing, items) : state.capBeam;
+      const override = editing ? getCapBeamOverrideConstruction(nextCapBeam, editing) : undefined;
+      const results = evaluateAll(items, override);
       const constructionId =
         items.find((i) => i.kind === 'construction')?.id ?? items[0]?.id ?? '';
       set({
         items,
+        capBeam: nextCapBeam,
+        capBeamEvaluated: editing ? evaluateCapBeamProject(nextCapBeam) : state.capBeamEvaluated,
+        capBeamDirty: editing ? false : state.capBeamDirty,
         results,
         dirty: {},
         selectedItemId: constructionId,
@@ -898,9 +1538,22 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     updateItemMeta: (id, patch) => {
-      set({
-        items: get().items.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-      });
+      const state = get();
+      const nextItems = state.items.map((item) => (item.id === id ? { ...item, ...patch } : item));
+      const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
+      if (editing) {
+        const nextCapBeam = syncGroupsIntoCapBeam(state.capBeam, editing, nextItems);
+        set({
+          items: nextItems,
+          capBeam: nextCapBeam,
+          capBeamEvaluated:
+            'visible' in patch && state.evaluationMode === 'auto'
+              ? evaluateCapBeamProject(nextCapBeam)
+              : state.capBeamEvaluated,
+        });
+      } else {
+        set({ items: nextItems });
+      }
     },
 
     resetSample: () => {

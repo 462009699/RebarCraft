@@ -4,6 +4,8 @@ import { saveItemToLibrary } from '../templates';
 import type { Item } from '../model';
 
 export function ObjectList() {
+  const appMode = useAppStore((s) => s.appMode);
+  const capBeamEditing = useAppStore((s) => s.capBeamEditing);
   const items = useAppStore((s) => s.items);
   const results = useAppStore((s) => s.results);
   const dirty = useAppStore((s) => s.dirty);
@@ -100,10 +102,15 @@ export function ObjectList() {
           setDropTarget(null);
         }}
         onClick={() => selectItem(item.id)}
-        onDoubleClick={() => openGraph(item.id)}
+        onDoubleClick={() => {
+          if (item.kind === 'construction' && appMode === 'capbeam' && capBeamEditing) return;
+          openGraph(item.id);
+        }}
         title={
           item.kind === 'construction'
-            ? '构造线（固定第一项）'
+            ? appMode === 'capbeam' && capBeamEditing
+              ? '盖梁参数化轮廓（在右侧修改尺寸）'
+              : '构造线（固定第一项）'
             : '双击编辑节点图 · 拖动调整顺序'
         }
       >
@@ -115,7 +122,11 @@ export function ObjectList() {
           <span className="object-name">{item.name}</span>
           <span className="object-meta">
             {item.kind === 'construction'
-              ? '闭合外轮廓'
+              ? appMode === 'capbeam' && capBeamEditing
+                ? capBeamEditing.kind === 'skeleton'
+                  ? '参数化立面轮廓'
+                  : '参数化截面轮廓'
+                : '闭合外轮廓'
               : `${count ?? 0} 根钢筋`}
             {referenced ? ` · 被引用 ${referenced}` : ''}
           </span>

@@ -335,11 +335,44 @@ function evaluateItem(
   };
 }
 
-export function evaluateAll(items: Item[]): Record<string, ItemResult> {
+export function evaluateAll(
+  items: Item[],
+  overrideConstruction?: Construction,
+): Record<string, ItemResult> {
   const results: Record<string, ItemResult> = {};
   const construction = items.find((i) => i.kind === 'construction');
   if (construction) {
-    results[construction.id] = evaluateItem(construction, items, results);
+    if (overrideConstruction) {
+      const issues: Issue[] = [];
+      const add = (
+        severity: Severity,
+        code: string,
+        message: string,
+        nodeId?: string,
+        rebarId?: string,
+      ) => {
+        issues.push({
+          id: `${construction.id}:${nodeId ?? 'root'}:${code}:${issues.length}`,
+          severity,
+          code,
+          message,
+          itemId: construction.id,
+          nodeId,
+          rebarId,
+        });
+      };
+      validateConstruction(overrideConstruction, construction.id, add);
+      const hasError = issues.some((i) => i.severity === 'error');
+      results[construction.id] = {
+        itemId: construction.id,
+        construction: overrideConstruction,
+        issues,
+        valid: !hasError,
+        evaluated: true,
+      };
+    } else {
+      results[construction.id] = evaluateItem(construction, items, results);
+    }
   }
   for (const item of items) {
     if (item.kind !== 'rebar') continue;

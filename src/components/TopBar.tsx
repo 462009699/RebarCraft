@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { buildExport, useAppStore, type ThemeMode } from '../store';
+import { buildCapBeamExport, buildExport, useAppStore, type ThemeMode } from '../store';
 
 const THEME_CYCLE: ThemeMode[] = ['dark', 'light', 'system'];
 const THEME_LABEL: Record<ThemeMode, string> = {
@@ -55,6 +55,16 @@ function ThemeIcon({ mode }: { mode: ThemeMode }) {
 }
 
 export function TopBar() {
+  const appMode = useAppStore((s) => s.appMode);
+  const setAppMode = useAppStore((s) => s.setAppMode);
+  const capBeam = useAppStore((s) => s.capBeam);
+  const capBeamEditing = useAppStore((s) => s.capBeamEditing);
+  const capBeamDirty = useAppStore((s) => s.capBeamDirty);
+  const exitCapBeamEntityEdit = useAppStore((s) => s.exitCapBeamEntityEdit);
+  const requestCapBeamFit = useAppStore((s) => s.requestCapBeamFit);
+  const resetCapBeamSample = useAppStore((s) => s.resetCapBeamSample);
+  const importCapBeamState = useAppStore((s) => s.importCapBeamState);
+
   const items = useAppStore((s) => s.items);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const view = useAppStore((s) => s.view);
@@ -71,20 +81,29 @@ export function TopBar() {
   const setNotice = useAppStore((s) => s.setNotice);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const isCapBeamOverview = appMode === 'capbeam' && !capBeamEditing;
+  const isCapBeamEdit = appMode === 'capbeam' && Boolean(capBeamEditing);
+  const editingEntity = capBeamEditing
+    ? (capBeamEditing.kind === 'skeleton' ? capBeam.skeletons : capBeam.stirrups).find(
+        (e) => e.id === capBeamEditing.id,
+      )
+    : null;
+
   const hasSelection = items.some((i) => i.id === selectedItemId);
+  const canOpenGraph = hasSelection && !(isCapBeamEdit && selectedItemId === 'construction');
   const dirtyCount = Object.keys(dirty).length;
   const nextTheme =
     THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
 
   const doExport = () => {
-    const payload = buildExport();
+    const payload = isCapBeamOverview ? buildCapBeamExport() : buildExport();
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'rebar-layout.json';
+    a.download = isCapBeamOverview ? 'cap-beam-layout.json' : 'rebar-layout.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -92,9 +111,42 @@ export function TopBar() {
   return (
     <header className="top-bar">
       <div className="brand">
+        {isCapBeamEdit ? (
+          <button
+            type="button"
+            className="back-pill-btn"
+            onClick={exitCapBeamEntityEdit}
+            title="返回盖梁四视图总览"
+          >
+            ← 返回盖梁总览
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="back-pill-btn"
+            onClick={() => setAppMode('home')}
+            title="返回场景选择入口"
+          >
+            ← 入口
+          </button>
+        )}
         <span className="brand-mark" />
-        <span className="brand-text">钢筋节点布置</span>
-        <span className="brand-sub">技术验证 v0.1</span>
+        <span className="brand-text">
+          {appMode === 'free'
+            ? '自由布筋'
+            : isCapBeamEdit
+              ? `盖梁布筋 · ${editingEntity?.name ?? ''}`
+              : '盖梁布筋'}
+        </span>
+        <span className="brand-sub">
+          {appMode === 'free'
+            ? '参数化节点工作台'
+            : isCapBeamEdit
+              ? capBeamEditing?.kind === 'skeleton'
+                ? '立面骨架编辑'
+                : '侧面箍筋编辑'
+              : capBeam.name}
+        </span>
       </div>
 
       <div className="top-actions">
@@ -115,7 +167,7 @@ export function TopBar() {
 
         {mode === 'manual' ? (
           <button
-            className={`run-button ${dirtyCount ? 'hot' : ''}`}
+            className={`run-button ${dirtyCount || capBeamDirty ? 'hot' : ''}`}
             onClick={runAll}
             title="Ctrl+Enter"
           >
@@ -123,44 +175,68 @@ export function TopBar() {
           </button>
         ) : null}
 
-        <div className="segmented" title="视图">
-          <button
-            className={view === 'canvas' ? 'active' : ''}
-            onClick={() => setView('canvas')}
-          >
-            图形
-          </button>
-          <button
-            className={view === 'graph' ? 'active' : ''}
-            onClick={() => hasSelection && setView('graph')}
-            disabled={!hasSelection}
-          >
-            节点图
-          </button>
-        </div>
+        {!isCapBeamOverview ? (
+          <div className="segmented" title="视图">
+            <button
+              className={view === 'canvas' ? 'active' : ''}
+              onClick={() => setView('canvas')}
+            >
+              图形
+            </button>
+            <button
+              className={view === 'graph' ? 'active' : ''}
+              onClick={() => canOpenGraph && setView('graph')}
+              disabled={!canOpenGraph}
+              title={
+                isCapBeamEdit && selectedItemId === 'construction'
+                  ? '盖梁轮廓由 5 个尺寸参数直接生成，无需节点图'
+                  : undefined
+              }
+            >
+              节点图
+            </button>
+          </div>
+        ) : null}
 
-        {view === 'canvas' ? (
+        {isCapBeamOverview ? (
+          <button className="ghost-button" onClick={requestCapBeamFit}>
+            适应四视图
+          </button>
+        ) : view === 'canvas' ? (
           <button className="ghost-button" onClick={requestFit}>
             适应
           </button>
         ) : null}
 
-        <span className="top-divider" />
+        {!isCapBeamEdit ? (
+          <>
+            <span className="top-divider" />
+            <button className="ghost-button" onClick={doExport}>
+              导出
+            </button>
+            <button className="ghost-button" onClick={() => fileRef.current?.click()}>
+              导入
+            </button>
+            <button
+              className="ghost-button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    isCapBeamOverview
+                      ? '恢复默认盖梁工程会覆盖当前盖梁配置，继续吗？'
+                      : '恢复默认工程会覆盖当前工程，继续吗？',
+                  )
+                ) {
+                  if (isCapBeamOverview) resetCapBeamSample();
+                  else resetSample();
+                }
+              }}
+            >
+              恢复默认
+            </button>
+          </>
+        ) : null}
 
-        <button className="ghost-button" onClick={doExport}>
-          导出
-        </button>
-        <button className="ghost-button" onClick={() => fileRef.current?.click()}>
-          导入
-        </button>
-        <button
-          className="ghost-button"
-          onClick={() => {
-            if (window.confirm('恢复默认工程会覆盖当前工程，继续吗？')) resetSample();
-          }}
-        >
-          恢复默认
-        </button>
         <button
           className="theme-toggle"
           onClick={() => setThemeMode(nextTheme)}
@@ -179,7 +255,9 @@ export function TopBar() {
             if (!file) return;
             try {
               const text = await file.text();
-              importState(JSON.parse(text));
+              const parsed = JSON.parse(text);
+              if (isCapBeamOverview) importCapBeamState(parsed);
+              else importState(parsed);
             } catch {
               setNotice('导入失败：JSON 解析错误');
             }

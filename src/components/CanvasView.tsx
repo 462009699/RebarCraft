@@ -18,6 +18,11 @@ function mergeBox(a: Box | null, b: Box | null): Box | null {
 }
 
 export function CanvasView() {
+  const appMode = useAppStore((s) => s.appMode);
+  const capBeamEditing = useAppStore((s) => s.capBeamEditing);
+  const capBeamLength = useAppStore((s) => s.capBeam.params.length);
+  const capBeamSectionX = useAppStore((s) => s.capBeam.sectionX);
+  const setCapBeamSectionX = useAppStore((s) => s.setCapBeamSectionX);
   const items = useAppStore((s) => s.items);
   const results = useAppStore((s) => s.results);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
@@ -311,7 +316,21 @@ export function CanvasView() {
     <div className="canvas-wrap" ref={wrapRef}>
       <div className="canvas-toolbar">
         <span className="canvas-title">图形视图</span>
-        <span className="canvas-hint">滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）</span>
+        {appMode === 'capbeam' && capBeamEditing?.kind === 'stirrup' ? (
+          <div className="canvas-section-scrub">
+            <span>预览截面 X = {Math.round(capBeamSectionX)} mm</span>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, capBeamLength)}
+              step={10}
+              value={capBeamSectionX}
+              onChange={(e) => setCapBeamSectionX(Number(e.target.value))}
+            />
+          </div>
+        ) : (
+          <span className="canvas-hint">滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）</span>
+        )}
         <span className="canvas-mode">{evaluationMode === 'auto' ? '自动重算' : '手动运行'}</span>
       </div>
 

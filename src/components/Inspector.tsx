@@ -1348,7 +1348,120 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
   );
 }
 
+function CapBeamVirtualConstructionInspector({ item }: { item: Item }) {
+  const capBeam = useAppStore((s) => s.capBeam);
+  const capBeamEditing = useAppStore((s) => s.capBeamEditing);
+  const evaluated = useAppStore((s) => s.capBeamEvaluated);
+  const results = useAppStore((s) => s.results);
+  const updateCapBeamParams = useAppStore((s) => s.updateCapBeamParams);
+  const setCapBeamSectionX = useAppStore((s) => s.setCapBeamSectionX);
+  const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const p = capBeam.params;
+  const construction = results[item.id]?.construction;
+
+  return (
+    <div className="inspector">
+      <div className="inspector-head">
+        <div>
+          <div className="inspector-eyebrow">
+            {capBeamEditing?.kind === 'stirrup' ? '盖梁截面轮廓' : '盖梁立面轮廓'}
+          </div>
+          <div className="inspector-title">{item.name}</div>
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">轮廓显示</div>
+        <div className="field row">
+          <label>可见</label>
+          <input
+            type="checkbox"
+            checked={item.visible}
+            onChange={(e) => updateItemMeta(item.id, { visible: e.target.checked })}
+          />
+        </div>
+        <div className="stat-grid">
+          <Stat label="轮廓边数" value={`${construction?.outer.curves.length ?? 0}`} />
+          <Stat
+            label={capBeamEditing?.kind === 'stirrup' ? '当前截面高' : '盖梁全高'}
+            value={`${Math.round(
+              capBeamEditing?.kind === 'stirrup' ? evaluated.sectionHeight : p.height,
+            )} mm`}
+          />
+        </div>
+      </div>
+
+      {capBeamEditing?.kind === 'stirrup' ? (
+        <div className="section">
+          <div className="section-title">预览截面位置 (X)</div>
+          <div className="param-row">
+            <div className="param-label">
+              <span>截面位置 X</span>
+              <code>{evaluated.sectionYBottom > 0.5 ? '斜底段' : '平底段'}</code>
+            </div>
+            <div className="param-value">
+              <input
+                type="number"
+                min={0}
+                max={p.length}
+                step={10}
+                value={Math.round(capBeam.sectionX)}
+                onChange={(e) => setCapBeamSectionX(Number(e.target.value))}
+              />
+              <span>mm</span>
+            </div>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, p.length)}
+            step={10}
+            value={capBeam.sectionX}
+            onChange={(e) => setCapBeamSectionX(Number(e.target.value))}
+            style={{ width: '100%', marginTop: 6 }}
+          />
+        </div>
+      ) : null}
+
+      <div className="section">
+        <div className="section-title">盖梁外形参数 (联动)</div>
+        {(
+          [
+            ['length', '盖梁长度', p.length],
+            ['height', '盖梁高度', p.height],
+            ['chamferWidth', '倒角宽度', p.chamferWidth],
+            ['chamferHeight', '倒角高度', p.chamferHeight],
+            ['width', '盖梁宽度', p.width],
+          ] as const
+        ).map(([key, label, val]) => (
+          <div className="param-row" key={key}>
+            <div className="param-label">
+              <span>{label}</span>
+              <code>{key}</code>
+            </div>
+            <div className="param-value">
+              <input
+                type="number"
+                min={key.startsWith('chamfer') ? 0 : 100}
+                step={50}
+                value={val}
+                onChange={(e) => updateCapBeamParams({ [key]: Number(e.target.value) })}
+              />
+              <span>mm</span>
+            </div>
+          </div>
+        ))}
+        <div className="muted" style={{ marginTop: 6 }}>
+          钢筋组节点图中可通过「参数引用」节点直接引用盖梁长度、高度、倒角与当前截面高度。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Inspector() {
+  const appMode = useAppStore((s) => s.appMode);
+  const capBeamEditing = useAppStore((s) => s.capBeamEditing);
   const items = useAppStore((s) => s.items);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectedNodeId = useAppStore((s) => s.selectedNodeId);
@@ -1363,7 +1476,9 @@ export function Inspector() {
         <span>属性</span>
       </div>
       {item ? (
-        node ? (
+        appMode === 'capbeam' && capBeamEditing && item.kind === 'construction' ? (
+          <CapBeamVirtualConstructionInspector item={item} />
+        ) : node ? (
           <NodeInspector item={item} node={node} />
         ) : (
           <ItemInspector item={item} />
