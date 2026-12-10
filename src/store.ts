@@ -940,7 +940,19 @@ export const useAppStore = create<AppState>((set, get) => {
       if ('visible' in patch) {
         commitCapBeam(nextCapBeam);
       } else {
-        set({ capBeam: nextCapBeam });
+        // 颜色/名称等外观属性不影响几何，直接同步到已评估结果，避免视图停留在旧颜色
+        const patchEvaluated = <T extends { entity: CapBeamEntity }>(list: T[]): T[] =>
+          list.map((e) =>
+            e.entity.id === id ? { ...e, entity: { ...e.entity, ...patch } } : e,
+          );
+        const evaluated = state.capBeamEvaluated;
+        set({
+          capBeam: nextCapBeam,
+          capBeamEvaluated:
+            kind === 'skeleton'
+              ? { ...evaluated, skeletons: patchEvaluated(evaluated.skeletons) }
+              : { ...evaluated, stirrups: patchEvaluated(evaluated.stirrups) },
+        });
       }
     },
 

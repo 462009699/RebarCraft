@@ -1,5 +1,33 @@
+import { useEffect, useRef } from 'react';
 import { useAppStore } from '../store';
 import type { CapBeamEntity, PlacementMode } from '../capbeamModel';
+
+/** 用 rAF 合并高频更新：每帧最多提交一次最新值，积压的中间帧直接丢弃。 */
+function useRafThrottled<T>(apply: (value: T) => void) {
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  const pending = useRef<{ value: T } | null>(null);
+  const frame = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    },
+    [],
+  );
+
+  return (value: T) => {
+    pending.current = { value };
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const next = pending.current;
+      pending.current = null;
+      if (next) applyRef.current(next.value);
+    });
+  };
+}
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -27,6 +55,11 @@ export function CapBeamInspector() {
   const updateEntityMeta = useAppStore((s) => s.updateCapBeamEntityMeta);
   const updatePlacement = useAppStore((s) => s.updateCapBeamEntityPlacement);
   const enterEdit = useAppStore((s) => s.enterCapBeamEntityEdit);
+  const updateColor = useRafThrottled<{
+    kind: CapBeamEntity['kind'];
+    id: string;
+    color: string;
+  }>(({ kind, id, color }) => updateEntityMeta(kind, id, { color }));
 
   if (selected.kind === 'outline') {
     const p = capBeam.params;
@@ -278,7 +311,7 @@ export function CapBeamInspector() {
               type="color"
               value={entity.color}
               onChange={(e) =>
-                updateEntityMeta(entity.kind, entity.id, { color: e.target.value })
+                updateColor({ kind: entity.kind, id: entity.id, color: e.target.value })
               }
             />
           </div>
