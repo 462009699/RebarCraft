@@ -7,10 +7,11 @@ import { GraphEditor } from './components/GraphEditor';
 import { HomePortal } from './components/HomePortal';
 import { Inspector } from './components/Inspector';
 import { ObjectList } from './components/ObjectList';
+import { SegmentList } from './components/SegmentList';
 import { StatusBar } from './components/StatusBar';
 import { TemplateLibrary } from './components/TemplateLibrary';
 import { TopBar } from './components/TopBar';
-import { saveCapBeamState, saveState, useAppStore } from './store';
+import { saveCapBeamState, saveState, saveTestState, useAppStore } from './store';
 
 export default function App() {
   const appMode = useAppStore((s) => s.appMode);
@@ -40,6 +41,12 @@ export default function App() {
         (state.items !== previous.items || state.evaluationMode !== previous.evaluationMode)
       ) {
         saveState(state.items, state.evaluationMode);
+      }
+      if (
+        state.appMode === 'test' &&
+        (state.items !== previous.items || state.evaluationMode !== previous.evaluationMode)
+      ) {
+        saveTestState(state.items, state.evaluationMode);
       }
       if (state.capBeam !== previous.capBeam) {
         saveCapBeamState(state.capBeam);
@@ -96,15 +103,23 @@ export default function App() {
     );
   }
 
-  const canvasKey = capBeamEditing ? `${capBeamEditing.kind}:${capBeamEditing.id}` : 'free';
+  const canvasKey = capBeamEditing
+    ? `${capBeamEditing.kind}:${capBeamEditing.id}`
+    : appMode === 'test'
+      ? 'test'
+      : 'free';
 
   return (
     <div className="app">
       <TopBar />
       <div className="workspace">
-        <ObjectList />
+        {appMode === 'test' && selectedItem?.segments ? (
+          <SegmentList item={selectedItem} />
+        ) : (
+          <ObjectList />
+        )}
         <main className="center-panel">
-          {view === 'graph' && selectedItem ? (
+          {view === 'graph' && selectedItem && !selectedItem.segments ? (
             <GraphEditor item={selectedItem} />
           ) : (
             <CanvasView key={canvasKey} />

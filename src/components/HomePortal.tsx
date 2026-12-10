@@ -10,6 +10,7 @@ const THEME_LABEL: Record<ThemeMode, string> = {
 export function HomePortal() {
   const setAppMode = useAppStore((s) => s.setAppMode);
   const freeSnapshot = useAppStore((s) => s.freeSnapshot);
+  const testSnapshot = useAppStore((s) => s.testSnapshot);
   const capBeam = useAppStore((s) => s.capBeam);
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
@@ -17,6 +18,7 @@ export function HomePortal() {
   const nextTheme =
     THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
   const freeGroupCount = freeSnapshot.items.filter((i) => i.kind === 'rebar').length;
+  const testGroupCount = testSnapshot.items.filter((i) => i.segments).length;
 
   return (
     <div className="portal-page">
@@ -124,6 +126,46 @@ export function HomePortal() {
                 }}
               >
                 进入盖梁布筋 →
+              </button>
+            </div>
+          </section>
+
+          <section className="portal-card" onClick={() => setAppMode('test')}>
+            <div className="portal-card-visual">
+              <svg viewBox="0 0 280 140" className="portal-svg">
+                <rect x="24" y="24" width="232" height="92" rx="6" fill="rgba(96,165,250,0.08)" stroke="#60a5fa" strokeWidth="2" />
+                <path
+                  d="M 52 96 L 128 96 A 34 34 0 0 1 162 62 L 228 62"
+                  fill="none"
+                  stroke="#22c55e"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+                <path d="M 228 62 L 52 96" fill="none" stroke="#22c55e" strokeWidth="1.6" strokeDasharray="5 4" opacity="0.7" />
+                <circle cx="52" cy="96" r="5" fill="#38bdf8" />
+                <circle cx="128" cy="96" r="4" fill="#f97316" />
+                <circle cx="162" cy="62" r="4" fill="#f97316" />
+                <circle cx="228" cy="62" r="4" fill="#f97316" />
+              </svg>
+            </div>
+            <div className="portal-card-body">
+              <div className="portal-card-tag">试验工作台</div>
+              <h2>测试布筋</h2>
+              <p>
+                用简化段落快速拼接钢筋路径：左侧增删起点、直线段、圆弧段与结束，右侧调参数，图形视图实时联动。
+              </p>
+              <div className="portal-card-meta">
+                构造线沿用节点图 · 当前 {testGroupCount} 个段落组
+              </div>
+              <button
+                type="button"
+                className="portal-enter-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAppMode('test');
+                }}
+              >
+                进入测试布筋 →
               </button>
             </div>
           </section>

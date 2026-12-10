@@ -90,7 +90,11 @@ export function TopBar() {
     : null;
 
   const hasSelection = items.some((i) => i.id === selectedItemId);
-  const canOpenGraph = hasSelection && !(isCapBeamEdit && selectedItemId === 'construction');
+  const selectedItem = items.find((i) => i.id === selectedItemId);
+  const canOpenGraph =
+    hasSelection &&
+    !selectedItem?.segments &&
+    !(isCapBeamEdit && selectedItemId === 'construction');
   const dirtyCount = Object.keys(dirty).length;
   const nextTheme =
     THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
@@ -103,7 +107,11 @@ export function TopBar() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = isCapBeamOverview ? 'cap-beam-layout.json' : 'rebar-layout.json';
+    a.download = isCapBeamOverview
+      ? 'cap-beam-layout.json'
+      : appMode === 'test'
+        ? 'rebar-test-layout.json'
+        : 'rebar-layout.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -134,18 +142,22 @@ export function TopBar() {
         <span className="brand-text">
           {appMode === 'free'
             ? '自由布筋'
-            : isCapBeamEdit
-              ? `盖梁布筋 · ${editingEntity?.name ?? ''}`
-              : '盖梁布筋'}
+            : appMode === 'test'
+              ? '测试布筋'
+              : isCapBeamEdit
+                ? `盖梁布筋 · ${editingEntity?.name ?? ''}`
+                : '盖梁布筋'}
         </span>
         <span className="brand-sub">
           {appMode === 'free'
             ? '参数化节点工作台'
-            : isCapBeamEdit
-              ? capBeamEditing?.kind === 'skeleton'
-                ? '立面骨架编辑'
-                : '侧面箍筋编辑'
-              : capBeam.name}
+            : appMode === 'test'
+              ? '简化段落工作台'
+              : isCapBeamEdit
+                ? capBeamEditing?.kind === 'skeleton'
+                  ? '立面骨架编辑'
+                  : '侧面箍筋编辑'
+                : capBeam.name}
         </span>
       </div>
 
@@ -190,7 +202,9 @@ export function TopBar() {
               title={
                 isCapBeamEdit && selectedItemId === 'construction'
                   ? '盖梁轮廓由 5 个尺寸参数直接生成，无需节点图'
-                  : undefined
+                  : selectedItem?.segments
+                    ? '段落组使用左侧段落列表编辑，没有节点图'
+                    : undefined
               }
             >
               节点图
@@ -224,7 +238,9 @@ export function TopBar() {
                   window.confirm(
                     isCapBeamOverview
                       ? '恢复默认盖梁工程会覆盖当前盖梁配置，继续吗？'
-                      : '恢复默认工程会覆盖当前工程，继续吗？',
+                      : appMode === 'test'
+                        ? '恢复默认测试工程会覆盖当前测试工程，继续吗？'
+                        : '恢复默认工程会覆盖当前工程，继续吗？',
                   )
                 ) {
                   if (isCapBeamOverview) resetCapBeamSample();

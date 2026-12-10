@@ -12,6 +12,7 @@ import {
   type Severity,
 } from './model';
 import { getNodeDef, getNodeInputs } from './nodes';
+import { buildSegments } from './simpleSegments';
 import {
   arcCount,
   isChainContinuous,
@@ -238,6 +239,7 @@ function validateRebars(
     message: string,
     nodeId?: string,
     rebarId?: string,
+    segmentId?: string,
   ) => void,
 ) {
   let duplicate = false;
@@ -275,15 +277,17 @@ function evaluateItem(
     message: string,
     nodeId?: string,
     rebarId?: string,
+    segmentId?: string,
   ) => {
     issues.push({
-      id: `${item.id}:${nodeId ?? 'root'}:${code}:${issues.length}`,
+      id: `${item.id}:${nodeId ?? segmentId ?? 'root'}:${code}:${issues.length}`,
       severity,
       code,
       message,
       itemId: item.id,
       nodeId,
       rebarId,
+      segmentId,
     });
   };
   const constructionItem = items.find((i) => i.kind === 'construction');
@@ -292,6 +296,32 @@ function evaluateItem(
     constructionResult?.valid && constructionResult.construction
       ? constructionResult.construction
       : undefined;
+
+  if (item.kind === 'rebar' && item.segments) {
+    const built = buildSegments(item.segments, item.id, { construction, results });
+    if (built.error) {
+      add(
+        'error',
+        built.error.code,
+        built.error.message,
+        undefined,
+        undefined,
+        built.error.segmentId,
+      );
+    }
+    if (built.rebars) {
+      validateRebars(built.rebars, construction, add);
+    }
+    const hasError = issues.some((i) => i.severity === 'error');
+    return {
+      itemId: item.id,
+      rebars: built.rebars,
+      segmentSpans: built.spans,
+      issues,
+      valid: Boolean(built.rebars) && !hasError,
+      evaluated: true,
+    };
+  }
 
   const ctx: EvalContext = {
     item,

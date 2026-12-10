@@ -8,7 +8,22 @@ import {
   getNodeDef,
   getNodeInputs,
 } from './nodes';
-import type { Construction, GraphEdge, GraphNode, Item, ItemResult } from './model';
+import type {
+  Construction,
+  GraphEdge,
+  GraphNode,
+  Item,
+  ItemResult,
+  SegmentStep,
+  Vec2,
+} from './model';
+import {
+  createArcSegment,
+  createDefaultSegmentGroup,
+  createStraightSegment,
+  createTangentBendSegment,
+  normalizeSegments,
+} from './simpleSegments';
 import defaultProject from './defaultProject.json';
 import type {
   AppMode,
@@ -37,6 +52,7 @@ import {
 
 const STORAGE_KEY = 'rebar-node-proto-v4';
 const CAPBEAM_STORAGE_KEY = 'rebar-capbeam-v1';
+const TEST_STORAGE_KEY = 'rebar-test-v1';
 const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f472b6'];
 
 export type EvalMode = 'auto' | 'manual';
@@ -90,9 +106,21 @@ export interface FreeSnapshot {
   history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
 }
 
+export interface TestSnapshot {
+  items: Item[];
+  evaluationMode: EvalMode;
+  results: Record<string, ItemResult>;
+  dirty: Record<string, boolean>;
+  selectedItemId: string;
+  selectedSegmentId: string | null;
+  view: 'canvas' | 'graph';
+  history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
+}
+
 export interface AppState {
   appMode: AppMode;
   freeSnapshot: FreeSnapshot;
+  testSnapshot: TestSnapshot;
 
   items: Item[];
   evaluationMode: EvalMode;
@@ -102,6 +130,7 @@ export interface AppState {
   dirty: Record<string, boolean>;
   selectedItemId: string;
   selectedNodeId: string | null;
+  selectedSegmentId: string | null;
   view: 'canvas' | 'graph';
   fitTick: number;
   notice: string | null;
@@ -187,6 +216,18 @@ export interface AppState {
   pasteClipboard: (itemId: string, offset?: { x: number; y: number }) => string | null;
 
   addRebarGroup: () => void;
+  addTestRebarGroup: () => void;
+  selectSegment: (itemId: string, segmentId: string | null) => void;
+  updateSegment: (itemId: string, segmentId: string, patch: Record<string, unknown>) => void;
+  setSegmentOrigin: (itemId: string, segmentId: string, origin: Vec2) => void;
+  addSegment: (itemId: string, kind: 'straight' | 'arc' | 'tangentBend') => void;
+  deleteSegment: (itemId: string, segmentId: string) => void;
+  reorderSegment: (
+    itemId: string,
+    dragSegmentId: string,
+    targetSegmentId: string,
+    place: 'before' | 'after',
+  ) => void;
   deleteItem: (id: string) => void;
   reorderItems: (dragId: string, targetId: string, place: 'before' | 'after') => void;
   updateItemMeta: (id: string, patch: Partial<Pick<Item, 'name' | 'color' | 'visible'>>) => void;
@@ -217,6 +258,12 @@ function cleanItems(items: Item[]): Item[] {
     name: item.name,
     color: item.color,
     visible: item.visible,
+    segments: item.segments
+      ? item.segments.map((s) => ({
+          ...s,
+          ...(s.kind === 'start' ? { origin: { ...s.origin } } : {}),
+        }))
+      : undefined,
     graph: {
       nodes: item.graph.nodes.map((n) => ({
         id: n.id,
@@ -244,6 +291,17 @@ export function saveState(items: Item[], mode: EvalMode) {
   try {
     localStorage.setItem(
       STORAGE_KEY,
+      JSON.stringify({ version: 1, evaluationMode: mode, items: cleanItems(items) }),
+    );
+  } catch {
+    // localStorage 不可用时静默失败
+  }
+}
+
+export function saveTestState(items: Item[], mode: EvalMode) {
+  try {
+    localStorage.setItem(
+      TEST_STORAGE_KEY,
       JSON.stringify({ version: 1, evaluationMode: mode, items: cleanItems(items) }),
     );
   } catch {
@@ -328,7 +386,8 @@ function loadSaved(): { items: Item[]; evaluationMode: EvalMode } | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.items)) return null;
-    const items: Item[] = parsed.items;
+    // 自由布筋不接收测试布筋的段落组
+    const items: Item[] = parsed.items.filter((i: Item) => !Array.isArray(i.segments));
     if (!items.some((i) => i.kind === 'construction')) return null;
     for (const item of items) {
       if (!item.graph || !Array.isArray(item.graph.nodes) || !Array.isArray(item.graph.edges)) {
@@ -349,10 +408,62 @@ function loadSaved(): { items: Item[]; evaluationMode: EvalMode } | null {
   }
 }
 
+function loadSavedTest(): { items: Item[]; evaluationMode: EvalMode } | null {
+  try {
+    const raw = localStorage.getItem(TEST_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.items)) return null;
+    const items: Item[] = parsed.items;
+    if (!items.some((i) => i.kind === 'construction')) return null;
+    for (const item of items) {
+      if (!item.graph || !Array.isArray(item.graph.nodes) || !Array.isArray(item.graph.edges)) {
+        return null;
+      }
+      for (const n of item.graph.nodes) {
+        if (!n.data) return null;
+        n.data.itemId = item.id;
+        n.type = 'nodeCard';
+      }
+      if (Array.isArray(item.segments)) {
+        item.segments = normalizeSegments(item.segments);
+        item.graph = { nodes: [], edges: [] };
+      }
+    }
+    return {
+      items,
+      evaluationMode: parsed.evaluationMode === 'manual' ? 'manual' : 'auto',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildDefaultTestItems(): Item[] {
+  const construction = (defaultProject as unknown as { items: Item[] }).items.find(
+    (i) => i.kind === 'construction',
+  );
+  const base = construction
+    ? cleanItems([construction])[0]
+    : undefined;
+  const items: Item[] = base ? [base] : [];
+  items.push({
+    id: 'g_test_default',
+    kind: 'rebar',
+    name: '钢筋组 1',
+    color: REBAR_COLORS[0],
+    visible: true,
+    graph: { nodes: [], edges: [] },
+    segments: createDefaultSegmentGroup(),
+  });
+  return items;
+}
+
 export function buildExport() {
   const state = useAppStore.getState();
   return {
     version: 1,
+    mode: state.appMode === 'test' ? 'test' : 'free',
     evaluationMode: state.evaluationMode,
     items: cleanItems(state.items),
   };
@@ -361,7 +472,7 @@ export function buildExport() {
 export function buildRebarGroupExport(itemId: string): RebarGroupExport | null {
   const state = useAppStore.getState();
   const target = state.items.find((i) => i.id === itemId && i.kind === 'rebar');
-  if (!target) return null;
+  if (!target || target.segments) return null;
   const [cleaned] = cleanItems([target]);
   return {
     version: 1,
@@ -430,18 +541,20 @@ function computeDirty(
     for (const item of items) {
       if (item.kind !== 'rebar' || dirty[item.id]) continue;
       const constructionId = items.find((i) => i.kind === 'construction')?.id ?? '';
-      const targets = item.graph.nodes
-        .filter((n) => n.data.kind.startsWith('ref.'))
-        .flatMap((n) => {
-          if (n.data.kind === 'ref.construction') return [constructionId];
-          const ids: string[] = [];
-          const single = String(n.data.props.targetItemId ?? '');
-          if (single) ids.push(single);
-          const multi = n.data.props.targetItemIds;
-          if (Array.isArray(multi)) ids.push(...multi.map((id: unknown) => String(id)));
-          return ids;
-        })
-        .filter(Boolean);
+      const targets = item.segments
+        ? [constructionId]
+        : item.graph.nodes
+            .filter((n) => n.data.kind.startsWith('ref.'))
+            .flatMap((n) => {
+              if (n.data.kind === 'ref.construction') return [constructionId];
+              const ids: string[] = [];
+              const single = String(n.data.props.targetItemId ?? '');
+              if (single) ids.push(single);
+              const multi = n.data.props.targetItemIds;
+              if (Array.isArray(multi)) ids.push(...multi.map((id: unknown) => String(id)));
+              return ids;
+            })
+            .filter(Boolean);
       if (targets.some((t) => dirty[t])) {
         dirty[item.id] = true;
         changed = true;
@@ -609,6 +722,21 @@ const initialFreeSnapshot: FreeSnapshot = {
   view: 'canvas',
   history: {},
 };
+const savedTest = loadSavedTest();
+const initialTestItems = savedTest?.items ?? buildDefaultTestItems();
+const initialTestMode: EvalMode = savedTest?.evaluationMode ?? 'auto';
+const initialTestResults = evaluateAll(initialTestItems);
+const initialTestGroup = initialTestItems.find((i) => i.segments);
+const initialTestSnapshot: TestSnapshot = {
+  items: initialTestItems,
+  evaluationMode: initialTestMode,
+  results: initialTestResults,
+  dirty: {},
+  selectedItemId: initialTestGroup?.id ?? constructionId(initialTestItems),
+  selectedSegmentId: initialTestGroup?.segments?.[0]?.id ?? null,
+  view: 'canvas',
+  history: {},
+};
 const initialCapBeam = loadSavedCapBeam() ?? createDefaultCapBeamProject();
 const initialCapBeamEvaluated = evaluateCapBeamProject(initialCapBeam);
 
@@ -771,6 +899,7 @@ export const useAppStore = create<AppState>((set, get) => {
   return {
     appMode: 'home',
     freeSnapshot: initialFreeSnapshot,
+    testSnapshot: initialTestSnapshot,
     items: initialItems,
     evaluationMode: initialMode,
     themeMode: initialThemeMode,
@@ -779,6 +908,7 @@ export const useAppStore = create<AppState>((set, get) => {
     dirty: {},
     selectedItemId: initialConstructionId,
     selectedNodeId: null,
+    selectedSegmentId: null,
     view: 'canvas',
     fitTick: 0,
     notice: null,
@@ -811,10 +941,24 @@ export const useAppStore = create<AppState>((set, get) => {
           history: state.history,
         };
       }
+      let testSnapshot = state.testSnapshot;
+      if (state.appMode === 'test') {
+        testSnapshot = {
+          items: state.items,
+          evaluationMode: state.evaluationMode,
+          results: state.results,
+          dirty: state.dirty,
+          selectedItemId: state.selectedItemId,
+          selectedSegmentId: state.selectedSegmentId,
+          view: state.view,
+          history: state.history,
+        };
+      }
       if (mode === 'free') {
         set({
           appMode: 'free',
           freeSnapshot,
+          testSnapshot,
           capBeamEditing: null,
           items: freeSnapshot.items,
           evaluationMode: freeSnapshot.evaluationMode,
@@ -822,8 +966,33 @@ export const useAppStore = create<AppState>((set, get) => {
           dirty: freeSnapshot.dirty,
           selectedItemId: freeSnapshot.selectedItemId,
           selectedNodeId: freeSnapshot.selectedNodeId,
+          selectedSegmentId: null,
           view: freeSnapshot.view,
           history: freeSnapshot.history,
+        });
+      } else if (mode === 'test') {
+        const selected = testSnapshot.items.find((i) => i.id === testSnapshot.selectedItemId);
+        const segments = selected?.segments;
+        const selectedSegmentId = segments
+          ? testSnapshot.selectedSegmentId &&
+            segments.some((s) => s.id === testSnapshot.selectedSegmentId)
+            ? testSnapshot.selectedSegmentId
+            : segments[0]?.id ?? null
+          : null;
+        set({
+          appMode: 'test',
+          freeSnapshot,
+          testSnapshot,
+          capBeamEditing: null,
+          items: testSnapshot.items,
+          evaluationMode: testSnapshot.evaluationMode,
+          results: testSnapshot.results,
+          dirty: testSnapshot.dirty,
+          selectedItemId: testSnapshot.selectedItemId,
+          selectedNodeId: null,
+          selectedSegmentId,
+          view: segments ? 'canvas' : testSnapshot.view,
+          history: testSnapshot.history,
         });
       } else if (mode === 'capbeam') {
         const evaluated = state.capBeamDirty
@@ -832,18 +1001,22 @@ export const useAppStore = create<AppState>((set, get) => {
         set({
           appMode: 'capbeam',
           freeSnapshot,
+          testSnapshot,
           capBeamEditing: null,
           capBeamEvaluated: evaluated,
           evaluationMode: state.capBeam.evaluationMode,
           selectedNodeId: null,
+          selectedSegmentId: null,
           view: 'canvas',
         });
       } else {
         set({
           appMode: 'home',
           freeSnapshot,
+          testSnapshot,
           capBeamEditing: null,
           selectedNodeId: null,
+          selectedSegmentId: null,
         });
       }
     },
@@ -1115,17 +1288,37 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    selectItem: (id) =>
-      set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' }),
+    selectItem: (id) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === id);
+      const segments = item?.segments;
+      set({
+        selectedItemId: id,
+        selectedNodeId: null,
+        selectedSegmentId: segments
+          ? state.selectedSegmentId && segments.some((s) => s.id === state.selectedSegmentId)
+            ? state.selectedSegmentId
+            : segments[0]?.id ?? null
+          : null,
+        view: 'canvas',
+      });
+    },
     openGraph: (id) => {
       const state = get();
       if (state.appMode === 'capbeam' && state.capBeamEditing && id === 'construction') {
         return;
       }
-      set({ selectedItemId: id, selectedNodeId: null, view: 'graph' });
+      const item = state.items.find((i) => i.id === id);
+      if (item?.segments) {
+        get().selectItem(id);
+        return;
+      }
+      set({ selectedItemId: id, selectedNodeId: null, selectedSegmentId: null, view: 'graph' });
     },
     selectNode: (nodeId) => {
       const state = get();
+      const current = state.items.find((i) => i.id === state.selectedItemId);
+      if (current?.segments) return;
       const items = state.items.map((item) => {
         if (item.id !== state.selectedItemId) return item;
         const changed = item.graph.nodes.some(
@@ -1146,7 +1339,14 @@ export const useAppStore = create<AppState>((set, get) => {
         view: nodeId ? 'graph' : state.view,
       });
     },
-    setView: (view) => set({ view }),
+    setView: (view) => {
+      const state = get();
+      if (view === 'graph') {
+        const item = state.items.find((i) => i.id === state.selectedItemId);
+        if (item?.segments) return;
+      }
+      set({ view });
+    },
     setMode: (mode) => {
       const state = get();
       if (state.appMode === 'capbeam') {
@@ -1534,6 +1734,106 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
+    addTestRebarGroup: () => {
+      const items = get().items;
+      const count = items.filter((i) => i.kind === 'rebar').length;
+      const id = `g_${uid().slice(0, 8)}`;
+      const segments = createDefaultSegmentGroup();
+      const item: Item = {
+        id,
+        kind: 'rebar',
+        name: `钢筋组 ${count + 1}`,
+        color: REBAR_COLORS[count % REBAR_COLORS.length],
+        visible: true,
+        graph: { nodes: [], edges: [] },
+        segments,
+      };
+      commit([...items, item], id);
+      set({
+        selectedItemId: id,
+        selectedNodeId: null,
+        selectedSegmentId: segments[0]?.id ?? null,
+        view: 'canvas',
+      });
+    },
+
+    selectSegment: (itemId, segmentId) =>
+      set({ selectedItemId: itemId, selectedSegmentId: segmentId, selectedNodeId: null }),
+
+    updateSegment: (itemId, segmentId, patch) => {
+      const items = get().items.map((item) => {
+        if (item.id !== itemId || !item.segments) return item;
+        return {
+          ...item,
+          segments: item.segments.map((segment) =>
+            segment.id === segmentId
+              ? ({ ...segment, ...patch, id: segment.id, kind: segment.kind } as SegmentStep)
+              : segment,
+          ),
+        };
+      });
+      commit(items, itemId);
+    },
+
+    setSegmentOrigin: (itemId, segmentId, origin) => {
+      get().updateSegment(itemId, segmentId, { origin: { x: origin.x, y: origin.y } });
+    },
+
+    addSegment: (itemId, kind) => {
+      const item = get().items.find((i) => i.id === itemId);
+      if (!item?.segments) return;
+      const segment =
+        kind === 'straight'
+          ? createStraightSegment()
+          : kind === 'arc'
+            ? createArcSegment()
+            : createTangentBendSegment();
+      const segments = [...item.segments];
+      const closeIndex = segments.findIndex((s) => s.kind === 'close');
+      if (closeIndex >= 0) segments.splice(closeIndex, 0, segment);
+      else segments.push(segment);
+      const items = get().items.map((i) => (i.id === itemId ? { ...i, segments } : i));
+      commit(items, itemId);
+      set({ selectedItemId: itemId, selectedSegmentId: segment.id, selectedNodeId: null });
+    },
+
+    deleteSegment: (itemId, segmentId) => {
+      const item = get().items.find((i) => i.id === itemId);
+      if (!item?.segments) return;
+      const index = item.segments.findIndex((s) => s.id === segmentId);
+      if (index < 0) return;
+      const target = item.segments[index];
+      if (target.kind === 'start' || target.kind === 'close') return;
+      const segments = item.segments.filter((s) => s.id !== segmentId);
+      const nextSelected =
+        segments[Math.min(index, segments.length - 1)]?.id ?? segments[0]?.id ?? null;
+      const items = get().items.map((i) => (i.id === itemId ? { ...i, segments } : i));
+      commit(items, itemId);
+      set({ selectedItemId: itemId, selectedSegmentId: nextSelected, selectedNodeId: null });
+    },
+
+    reorderSegment: (itemId, dragSegmentId, targetSegmentId, place) => {
+      const item = get().items.find((i) => i.id === itemId);
+      if (!item?.segments) return;
+      const moving = item.segments.find((s) => s.id === dragSegmentId);
+      const target = item.segments.find((s) => s.id === targetSegmentId);
+      if (!moving || !target || moving.id === target.id) return;
+      if (moving.kind === 'start' || moving.kind === 'close') return;
+      const rest = item.segments.filter((s) => s.id !== dragSegmentId);
+      const targetIndex = rest.findIndex((s) => s.id === targetSegmentId);
+      if (targetIndex < 0) return;
+      let insertIndex = targetIndex + (place === 'after' ? 1 : 0);
+      // 起点固定第一、结束固定最后
+      const startIndex = rest.findIndex((s) => s.kind === 'start');
+      if (startIndex >= 0 && insertIndex <= startIndex) insertIndex = startIndex + 1;
+      const closeIndex = rest.findIndex((s) => s.kind === 'close');
+      if (closeIndex >= 0 && insertIndex > closeIndex) insertIndex = closeIndex;
+      const segments = [...rest.slice(0, insertIndex), moving, ...rest.slice(insertIndex)];
+      const items = get().items.map((i) => (i.id === itemId ? { ...i, segments } : i));
+      commit(items, itemId);
+      set({ selectedItemId: itemId, selectedSegmentId: moving.id, selectedNodeId: null });
+    },
+
     deleteItem: (id) => {
       const target = get().items.find((i) => i.id === id);
       if (!target || target.kind === 'construction') return;
@@ -1570,6 +1870,7 @@ export const useAppStore = create<AppState>((set, get) => {
         dirty: {},
         selectedItemId: constructionId,
         selectedNodeId: null,
+        selectedSegmentId: null,
         view: 'canvas',
       });
     },
@@ -1611,6 +1912,23 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     resetSample: () => {
+      if (get().appMode === 'test') {
+        const items = buildDefaultTestItems();
+        set({
+          items,
+          results: evaluateAll(items),
+          dirty: {},
+          selectedItemId: constructionId(items),
+          selectedNodeId: null,
+          selectedSegmentId: null,
+          view: 'canvas',
+          history: {},
+          clipboard: null,
+          pasteCount: 0,
+        });
+        get().setNotice('已恢复默认测试工程');
+        return;
+      }
       const items = cleanItems((defaultProject as unknown as { items: Item[] }).items);
       set({
         items,
@@ -1619,6 +1937,7 @@ export const useAppStore = create<AppState>((set, get) => {
         evaluationMode: defaultState.evaluationMode,
         selectedItemId: constructionId(items),
         selectedNodeId: null,
+        selectedSegmentId: null,
         view: 'canvas',
         history: {},
         clipboard: null,
@@ -1634,9 +1953,30 @@ export const useAppStore = create<AppState>((set, get) => {
           return get().importRebarGroup(raw);
         }
         if (!parsed || !Array.isArray(parsed.items)) throw new Error('文件格式不正确');
-        const items = parsed.items;
+        const isTest = get().appMode === 'test';
+        let skipped = 0;
+        const items = parsed.items.filter((item) => {
+          const hasSegments = Array.isArray(item.segments);
+          if (isTest) {
+            if (item.kind === 'rebar' && !hasSegments) {
+              skipped++;
+              return false;
+            }
+            return true;
+          }
+          if (hasSegments) {
+            skipped++;
+            return false;
+          }
+          return true;
+        });
         if (!items.some((i) => i.kind === 'construction')) throw new Error('缺少构造线');
         for (const item of items) {
+          if (item.segments) {
+            item.segments = normalizeSegments(item.segments);
+            item.graph = { nodes: [], edges: [] };
+            continue;
+          }
           if (!item.graph || !Array.isArray(item.graph.nodes) || !Array.isArray(item.graph.edges)) {
             throw new Error('节点图数据不完整');
           }
@@ -1653,10 +1993,15 @@ export const useAppStore = create<AppState>((set, get) => {
           dirty: {},
           selectedItemId: constructionId(items),
           selectedNodeId: null,
+          selectedSegmentId: null,
           view: 'canvas',
           history: {},
         });
-        get().setNotice('导入成功');
+        get().setNotice(
+          skipped > 0
+            ? `导入成功，已忽略 ${skipped} 个当前模式不支持的钢筋组`
+            : '导入成功',
+        );
         return true;
       } catch (e) {
         get().setNotice(`导入失败：${e instanceof Error ? e.message : String(e)}`);
@@ -1666,6 +2011,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
     importRebarGroup: (raw) => {
       try {
+        if (get().appMode === 'test') {
+          throw new Error('测试布筋暂不支持导入节点图钢筋组');
+        }
         const parsed = raw as Partial<RebarGroupExport> & { kind?: string };
         if (
           !parsed ||

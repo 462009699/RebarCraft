@@ -13,6 +13,7 @@ export function ObjectList() {
   const selectItem = useAppStore((s) => s.selectItem);
   const openGraph = useAppStore((s) => s.openGraph);
   const addRebarGroup = useAppStore((s) => s.addRebarGroup);
+  const addTestRebarGroup = useAppStore((s) => s.addTestRebarGroup);
   const showToast = useAppStore((s) => s.showToast);
   const deleteItem = useAppStore((s) => s.deleteItem);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
@@ -27,6 +28,7 @@ export function ObjectList() {
 
   const construction = items.find((i) => i.kind === 'construction');
   const groups = items.filter((i) => i.kind === 'rebar');
+  const isTest = appMode === 'test';
 
   const refCount = (item: Item) =>
     items.filter((other) =>
@@ -104,6 +106,10 @@ export function ObjectList() {
         onClick={() => selectItem(item.id)}
         onDoubleClick={() => {
           if (item.kind === 'construction' && appMode === 'capbeam' && capBeamEditing) return;
+          if (item.segments) {
+            selectItem(item.id);
+            return;
+          }
           openGraph(item.id);
         }}
         title={
@@ -111,7 +117,9 @@ export function ObjectList() {
             ? appMode === 'capbeam' && capBeamEditing
               ? '盖梁参数化轮廓（在右侧修改尺寸）'
               : '构造线（固定第一项）'
-            : '双击编辑节点图 · 拖动调整顺序'
+            : item.segments
+              ? '双击编辑段落 · 拖动调整顺序'
+              : '双击编辑节点图 · 拖动调整顺序'
         }
       >
         <span
@@ -127,7 +135,7 @@ export function ObjectList() {
                   ? '参数化立面轮廓'
                   : '参数化截面轮廓'
                 : '闭合外轮廓'
-              : `${count ?? 0} 根钢筋`}
+              : `${item.segments ? `${item.segments.length} 段 · ` : ''}${count ?? 0} 根钢筋`}
             {referenced ? ` · 被引用 ${referenced}` : ''}
           </span>
         </span>
@@ -148,16 +156,18 @@ export function ObjectList() {
         </button>
         {item.kind === 'rebar' ? (
           <>
-            <button
-              className="icon-button"
-              title="保存到钢筋模板库"
-              onClick={(e) => {
-                e.stopPropagation();
-                void saveToLibrary(item);
-              }}
-            >
-              ↓
-            </button>
+            {item.segments ? null : (
+              <button
+                className="icon-button"
+                title="保存到钢筋模板库"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void saveToLibrary(item);
+                }}
+              >
+                ↓
+              </button>
+            )}
             <button
               className="icon-button danger"
               title="删除钢筋组"
@@ -187,19 +197,26 @@ export function ObjectList() {
           <span>{groups.length}</span>
         </div>
         {groups.map(renderItem)}
-        {!groups.length ? <div className="empty-hint">还没有钢筋组</div> : null}
+        {!groups.length ? (
+          <div className="empty-hint">{isTest ? '还没有段落组' : '还没有钢筋组'}</div>
+        ) : null}
       </div>
       <div className="object-footer">
-        <button className="add-group-button" onClick={addRebarGroup}>
-          + 新建钢筋组
-        </button>
         <button
-          className="import-group-button"
-          onClick={openTemplates}
-          title="打开钢筋模板库（导入 / 上传 / 下载 / 删除）"
+          className="add-group-button"
+          onClick={isTest ? addTestRebarGroup : addRebarGroup}
         >
-          导入模板
+          {isTest ? '+ 新建段落组' : '+ 新建钢筋组'}
         </button>
+        {isTest ? null : (
+          <button
+            className="import-group-button"
+            onClick={openTemplates}
+            title="打开钢筋模板库（导入 / 上传 / 下载 / 删除）"
+          >
+            导入模板
+          </button>
+        )}
       </div>
     </aside>
   );

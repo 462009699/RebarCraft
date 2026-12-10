@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GraphNode, Item } from '../model';
+import type { GraphNode, Item, SegmentStep } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
 import { exposedParamNodesFor, exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
+import { segmentLabel } from '../simpleSegments';
 import { useAppStore } from '../store';
 import { saveItemToLibrary } from '../templates';
 
@@ -1597,15 +1598,620 @@ function CapBeamVirtualConstructionInspector({ item }: { item: Item }) {
   );
 }
 
+function SegmentInspector({ item, segment }: { item: Item; segment: SegmentStep }) {
+  const results = useAppStore((s) => s.results);
+  const items = useAppStore((s) => s.items);
+  const updateSegment = useAppStore((s) => s.updateSegment);
+  const deleteSegment = useAppStore((s) => s.deleteSegment);
+  const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const selectSegment = useAppStore((s) => s.selectSegment);
+  const evaluationMode = useAppStore((s) => s.evaluationMode);
+  const dirty = useAppStore((s) => s.dirty);
+
+  const result = results[item.id];
+  const rebars = result?.rebars ?? [];
+  const totalLength = rebars.reduce((sum, r) => sum + chainLength(r.chain), 0);
+  const bbox = rebars.length ? bboxOfRebars(rebars) : null;
+  const issues = result?.issues ?? [];
+  const pending = Boolean(dirty[item.id]);
+  const deletable = segment.kind !== 'start' && segment.kind !== 'close';
+  const currentIndex = items.findIndex((i) => i.id === item.id);
+  const geometryTargets = items
+    .slice(0, Math.max(0, currentIndex))
+    .filter((i) => i.kind === 'rebar');
+  const update = (patch: Record<string, unknown>) =>
+    updateSegment(item.id, segment.id, patch);
+
+  return (
+    <div className="inspector">
+      <div className="inspector-head">
+        <div>
+          <div className="inspector-eyebrow">
+            钢筋组 · {segmentLabel(segment.kind)}
+            {pending ? <span className="badge pending">待运行</span> : null}
+          </div>
+          <input
+            className="title-input"
+            value={item.name}
+            onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
+          />
+        </div>
+        {deletable ? (
+          <button
+            className="icon-button danger"
+            title="删除该段落"
+            onClick={() => deleteSegment(item.id, segment.id)}
+          >
+            ×
+          </button>
+        ) : null}
+      </div>
+
+      <div className="section">
+        <div className="section-title">段落参数</div>
+        {segment.kind !== 'start' && segment.kind !== 'close' ? (
+          <>
+            <div className="field row">
+              <label>辅助线（不计入钢筋）</label>
+              <input
+                type="checkbox"
+                checked={segment.auxiliary === true}
+                onChange={(e) => update({ auxiliary: e.target.checked })}
+              />
+            </div>
+            {segment.auxiliary ? (
+              <div className="muted">
+                该段只用于确定后续段落的位置/方向，不写入钢筋曲线，也不参与倒圆。
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {segment.kind === 'start' ? (
+          <>
+            <div className="field-pair">
+              <div className="field">
+                <label>X</label>
+                <input
+                  type="number"
+                  value={segment.origin.x}
+                  step={1}
+                  onChange={(e) =>
+                    update({ origin: { x: Number(e.target.value), y: segment.origin.y } })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label>Y</label>
+                <input
+                  type="number"
+                  value={segment.origin.y}
+                  step={1}
+                  onChange={(e) =>
+                    update({ origin: { x: segment.origin.x, y: Number(e.target.value) } })
+                  }
+                />
+              </div>
+            </div>
+            <div className="field-pair">
+              <div className="field">
+                <label>初始角度 (°)</label>
+                <input
+                  type="number"
+                  value={segment.angleDeg}
+                  step={1}
+                  onChange={(e) => update({ angleDeg: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label>钢筋直径</label>
+                <input
+                  type="number"
+                  value={segment.diameter}
+                  min={1}
+                  step={1}
+                  onChange={(e) => update({ diameter: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label>弯弧半径（0 = 尖角）</label>
+              <input
+                type="number"
+                value={segment.bendRadius}
+                min={0}
+                step={1}
+                onChange={(e) => update({ bendRadius: Number(e.target.value) })}
+              />
+            </div>
+            <div className="muted">起点可在画布上直接拖拽，Shift 以 10mm 步进吸附。</div>
+          </>
+        ) : null}
+
+        {segment.kind === 'straight' ? (
+          <>
+            <div className="field">
+              <label>直线方式</label>
+              <select value={segment.mode} onChange={(e) => update({ mode: e.target.value })}>
+                <option value="length">按长度</option>
+                <option value="toPoint">到目标点</option>
+                <option value="hit">撞停目标几何</option>
+                <option value="alignX">对齐目标 X</option>
+                <option value="alignY">对齐目标 Y</option>
+              </select>
+            </div>
+            {segment.mode === 'length' ? (
+              <div className="field">
+                <label>长度</label>
+                <input
+                  type="number"
+                  value={segment.length}
+                  min={1}
+                  step={10}
+                  onChange={(e) => update({ length: Number(e.target.value) })}
+                />
+              </div>
+            ) : null}
+            {segment.mode === 'toPoint' ? (
+              <div className="field-pair">
+                <div className="field">
+                  <label>目标点 X</label>
+                  <input
+                    type="number"
+                    value={segment.target.x}
+                    step={1}
+                    onChange={(e) =>
+                      update({ target: { x: Number(e.target.value), y: segment.target.y } })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>目标点 Y</label>
+                  <input
+                    type="number"
+                    value={segment.target.y}
+                    step={1}
+                    onChange={(e) =>
+                      update({ target: { x: segment.target.x, y: Number(e.target.value) } })
+                    }
+                  />
+                </div>
+              </div>
+            ) : null}
+            {segment.mode === 'hit' ? (
+              <>
+                <div className="field">
+                  <label>目标几何</label>
+                  <select
+                    value={segment.targetItemId}
+                    onChange={(e) => update({ targetItemId: e.target.value })}
+                  >
+                    <option value="">构造线</option>
+                    {geometryTargets.map((target) => (
+                      <option key={target.id} value={target.id}>
+                        {target.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-pair">
+                  <div className="field">
+                    <label>来向转角 (°)</label>
+                    <input
+                      type="number"
+                      value={segment.turnAngle}
+                      step={5}
+                      onChange={(e) => update({ turnAngle: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>退距</label>
+                    <input
+                      type="number"
+                      value={segment.clearance}
+                      min={0}
+                      step={5}
+                      onChange={(e) => update({ clearance: Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+                <div className="field row">
+                  <label>含本筋半径</label>
+                  <input
+                    type="checkbox"
+                    checked={segment.includeSelfRadius}
+                    onChange={(e) => update({ includeSelfRadius: e.target.checked })}
+                  />
+                </div>
+                <div className="field">
+                  <label>命中后切向</label>
+                  <select
+                    value={segment.afterHitTangent}
+                    onChange={(e) => update({ afterHitTangent: e.target.value })}
+                  >
+                    <option value="keep">保持原方向</option>
+                    <option value="alongRay">顺射线滑移</option>
+                    <option value="right">右转</option>
+                    <option value="left">左转</option>
+                  </select>
+                </div>
+              </>
+            ) : null}
+            {segment.mode === 'alignX' ? (
+              <div className="field-pair">
+                <div className="field">
+                  <label>目标 X</label>
+                  <input
+                    type="number"
+                    value={segment.targetX}
+                    step={1}
+                    onChange={(e) => update({ targetX: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>来向转角 (°)</label>
+                  <input
+                    type="number"
+                    value={segment.turnAngle}
+                    step={5}
+                    onChange={(e) => update({ turnAngle: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {segment.mode === 'alignY' ? (
+              <div className="field-pair">
+                <div className="field">
+                  <label>目标 Y</label>
+                  <input
+                    type="number"
+                    value={segment.targetY}
+                    step={1}
+                    onChange={(e) => update({ targetY: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>来向转角 (°)</label>
+                  <input
+                    type="number"
+                    value={segment.turnAngle}
+                    step={5}
+                    onChange={(e) => update({ turnAngle: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {segment.mode === 'length' ? (
+              <div className="field">
+                <label>转向角 (°)</label>
+                <input
+                  type="number"
+                  value={segment.turnAngle}
+                  step={5}
+                  onChange={(e) => update({ turnAngle: Number(e.target.value) })}
+                />
+              </div>
+            ) : null}
+            <div className="muted">正值左转、负值右转；撞停模式会沿当前方向延伸到目标几何退距处。</div>
+          </>
+        ) : null}
+
+        {segment.kind === 'arc' ? (
+          <>
+            <div className="field">
+              <label>圆弧方式</label>
+              <select value={segment.mode} onChange={(e) => update({ mode: e.target.value })}>
+                <option value="tangent">相切圆弧</option>
+                <option value="chordSagitta">弦长 + 矢高</option>
+                <option value="threePoint">三点圆弧</option>
+              </select>
+            </div>
+            {segment.mode === 'tangent' ? (
+              <>
+                <div className="field">
+                  <label>圆弧半径</label>
+                  <input
+                    type="number"
+                    value={segment.radius}
+                    min={1}
+                    step={10}
+                    onChange={(e) => update({ radius: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>圆心角 (°)</label>
+                  <input
+                    type="number"
+                    value={segment.sweepAngle}
+                    min={1}
+                    max={359}
+                    step={5}
+                    onChange={(e) => update({ sweepAngle: Number(e.target.value) })}
+                  />
+                </div>
+              </>
+            ) : null}
+            {segment.mode === 'chordSagitta' ? (
+              <div className="field-pair">
+                <div className="field">
+                  <label>弦长</label>
+                  <input
+                    type="number"
+                    value={segment.chord}
+                    min={1}
+                    step={10}
+                    onChange={(e) => update({ chord: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>矢高</label>
+                  <input
+                    type="number"
+                    value={segment.sagitta}
+                    step={5}
+                    onChange={(e) => update({ sagitta: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {segment.mode === 'threePoint' ? (
+              <>
+                <div className="field-pair">
+                  <div className="field">
+                    <label>弧上点 X</label>
+                    <input
+                      type="number"
+                      value={segment.midPoint.x}
+                      step={1}
+                      onChange={(e) =>
+                        update({ midPoint: { x: Number(e.target.value), y: segment.midPoint.y } })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>弧上点 Y</label>
+                    <input
+                      type="number"
+                      value={segment.midPoint.y}
+                      step={1}
+                      onChange={(e) =>
+                        update({ midPoint: { x: segment.midPoint.x, y: Number(e.target.value) } })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="field-pair">
+                  <div className="field">
+                    <label>终点 X</label>
+                    <input
+                      type="number"
+                      value={segment.endPoint.x}
+                      step={1}
+                      onChange={(e) =>
+                        update({ endPoint: { x: Number(e.target.value), y: segment.endPoint.y } })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>终点 Y</label>
+                    <input
+                      type="number"
+                      value={segment.endPoint.y}
+                      step={1}
+                      onChange={(e) =>
+                        update({ endPoint: { x: segment.endPoint.x, y: Number(e.target.value) } })
+                      }
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
+            {segment.mode !== 'threePoint' ? (
+              <div className="field">
+                <label>转向</label>
+                <select value={segment.side} onChange={(e) => update({ side: e.target.value })}>
+                  <option value="left">左转</option>
+                  <option value="right">右转</option>
+                </select>
+              </div>
+            ) : null}
+            <div className="muted">圆弧与上一段末端自动相切。</div>
+          </>
+        ) : null}
+
+        {segment.kind === 'tangentBend' ? (
+          <>
+            <div className="field">
+              <label>目标几何</label>
+              <select
+                value={segment.targetItemId}
+                onChange={(e) => update({ targetItemId: e.target.value })}
+              >
+                <option value="">构造线</option>
+                {geometryTargets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-pair">
+              <div className="field">
+                <label>来向转角 (°)</label>
+                <input
+                  type="number"
+                  value={segment.turnAngle}
+                  step={5}
+                  onChange={(e) => update({ turnAngle: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label>额外净距</label>
+                <input
+                  type="number"
+                  value={segment.clearance}
+                  min={0}
+                  step={5}
+                  onChange={(e) => update({ clearance: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="field row">
+              <label>含本筋半径</label>
+              <input
+                type="checkbox"
+                checked={segment.includeSelfRadius}
+                onChange={(e) => update({ includeSelfRadius: e.target.checked })}
+              />
+            </div>
+            <div className="field-pair">
+              <div className="field">
+                <label>弯弧半径（0=继承）</label>
+                <input
+                  type="number"
+                  value={segment.bendRadius}
+                  min={0}
+                  step={5}
+                  onChange={(e) => update({ bendRadius: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label>贴靠平段长</label>
+                <input
+                  type="number"
+                  value={segment.contactLength}
+                  min={0}
+                  step={10}
+                  onChange={(e) => update({ contactLength: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label>折离方式</label>
+              <select
+                value={segment.exitMode}
+                onChange={(e) => update({ exitMode: e.target.value })}
+              >
+                <option value="symmetric">对称</option>
+                <option value="angle">按角度</option>
+                <option value="follow">顺目标切向</option>
+              </select>
+            </div>
+            {segment.exitMode === 'angle' ? (
+              <div className="field">
+                <label>折离角 (°)</label>
+                <input
+                  type="number"
+                  value={segment.exitAngle}
+                  step={5}
+                  onChange={(e) => update({ exitAngle: Number(e.target.value) })}
+                />
+              </div>
+            ) : null}
+            <div className="field">
+              <label>切向朝向</label>
+              <select
+                value={segment.tangentSide}
+                onChange={(e) => update({ tangentSide: e.target.value })}
+              >
+                <option value="alongRay">顺来向滑移</option>
+                <option value="right">右转</option>
+                <option value="left">左转</option>
+              </select>
+            </div>
+            <div className="muted">
+              圆弧外缘会精确相切于目标几何退距线；目标可选构造线或前序钢筋组。
+            </div>
+          </>
+        ) : null}
+
+        {segment.kind === 'close' ? (
+          <>
+            <div className="field">
+              <label>结束方式</label>
+              <select
+                value={segment.mode}
+                onChange={(e) => update({ mode: e.target.value })}
+              >
+                <option value="direct">直接闭合</option>
+                <option value="open">开放（不闭合）</option>
+              </select>
+            </div>
+            <div className="muted">直接闭合会自动补线，并按弯弧半径倒圆。</div>
+          </>
+        ) : null}
+      </div>
+
+      <div className="section">
+        <div className="section-title">对象信息</div>
+        <div className="field row">
+          <label>可见</label>
+          <input
+            type="checkbox"
+            checked={item.visible}
+            onChange={(e) => updateItemMeta(item.id, { visible: e.target.checked })}
+          />
+        </div>
+        <div className="field row">
+          <label>颜色</label>
+          <input
+            type="color"
+            value={item.color ?? '#f97316'}
+            onChange={(e) => updateItemMeta(item.id, { color: e.target.value })}
+          />
+        </div>
+        <div className="stat-grid">
+          <Stat label="钢筋数量" value={`${rebars.length}`} />
+          <Stat label="总长度" value={`${totalLength.toFixed(0)} mm`} />
+          <Stat label="状态" value={result?.valid ? '有效' : '有错误'} />
+        </div>
+        {bbox ? (
+          <div className="bbox">
+            包围盒 {bbox.minX.toFixed(1)}, {bbox.minY.toFixed(1)} → {bbox.maxX.toFixed(1)},{' '}
+            {bbox.maxY.toFixed(1)} mm
+          </div>
+        ) : null}
+        {evaluationMode === 'manual' && pending ? (
+          <div className="muted">手动模式：修改已记录，点击顶栏「运行」更新结果。</div>
+        ) : null}
+      </div>
+
+      <div className="section">
+        <div className="section-title">检查 {issues.length ? `(${issues.length})` : ''}</div>
+        {issues.length ? (
+          issues.map((issue) => (
+            <button
+              key={issue.id}
+              className={`issue-row ${issue.severity}`}
+              onClick={() => {
+                if (issue.segmentId) selectSegment(item.id, issue.segmentId);
+              }}
+              disabled={!issue.segmentId}
+            >
+              <span className="issue-code">{issue.code}</span>
+              <span>{issue.message}</span>
+            </button>
+          ))
+        ) : (
+          <div className="muted">没有发现问题。</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Inspector() {
   const appMode = useAppStore((s) => s.appMode);
   const capBeamEditing = useAppStore((s) => s.capBeamEditing);
   const items = useAppStore((s) => s.items);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectedNodeId = useAppStore((s) => s.selectedNodeId);
+  const selectedSegmentId = useAppStore((s) => s.selectedSegmentId);
   const item = items.find((i) => i.id === selectedItemId);
   const node = item && selectedNodeId
     ? item.graph.nodes.find((n) => n.id === selectedNodeId)
+    : undefined;
+  const segment = item?.segments && selectedSegmentId
+    ? item.segments.find((s) => s.id === selectedSegmentId)
     : undefined;
 
   return (
@@ -1616,6 +2222,12 @@ export function Inspector() {
       {item ? (
         appMode === 'capbeam' && capBeamEditing && item.kind === 'construction' ? (
           <CapBeamVirtualConstructionInspector item={item} />
+        ) : appMode === 'test' && item.segments ? (
+          segment ? (
+            <SegmentInspector item={item} segment={segment} />
+          ) : (
+            <ItemInspector item={item} />
+          )
         ) : node ? (
           <NodeInspector item={item} node={node} />
         ) : (

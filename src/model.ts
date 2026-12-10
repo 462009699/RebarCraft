@@ -48,6 +48,107 @@ export interface PointList {
   points: Vec2[];
 }
 
+export type SegmentKind = 'start' | 'straight' | 'arc' | 'tangentBend' | 'close';
+
+export interface StartSegment {
+  id: string;
+  kind: 'start';
+  origin: Vec2;
+  angleDeg: number;
+  diameter: number;
+  bendRadius: number;
+}
+
+export type StraightSegmentMode = 'length' | 'toPoint' | 'hit' | 'alignX' | 'alignY';
+
+export interface StraightSegment {
+  id: string;
+  kind: 'straight';
+  mode: StraightSegmentMode;
+  /** 正值左转、负值右转 */
+  turnAngle: number;
+  length: number;
+  /** 到目标点模式 */
+  target: Vec2;
+  /** 对齐 X 模式 */
+  targetX: number;
+  /** 对齐 Y 模式 */
+  targetY: number;
+  /** 撞停目标模式 */
+  clearance: number;
+  includeSelfRadius: boolean;
+  clearanceMode: 'normal' | 'alongRay';
+  afterHitTangent: 'keep' | 'left' | 'right' | 'alongRay';
+  /** 目标几何来源：空字符串表示构造线，否则为前序钢筋组 id */
+  targetItemId: string;
+  /** 作为辅助线：参与定位，但不计入钢筋、不参与倒圆 */
+  auxiliary?: boolean;
+}
+
+export type ArcSegmentMode = 'tangent' | 'chordSagitta' | 'threePoint';
+
+export interface ArcSegment {
+  id: string;
+  kind: 'arc';
+  mode: ArcSegmentMode;
+  /** 相切圆弧模式 */
+  radius: number;
+  sweepAngle: number;
+  side: 'left' | 'right';
+  /** 弦长+矢高模式 */
+  chord: number;
+  sagitta: number;
+  /** 三点圆弧模式 */
+  midPoint: Vec2;
+  endPoint: Vec2;
+  /** 作为辅助线：参与定位，但不计入钢筋、不参与倒圆 */
+  auxiliary?: boolean;
+}
+
+export type TangentBendExitMode = 'symmetric' | 'angle' | 'follow';
+
+export interface TangentBendSegment {
+  id: string;
+  kind: 'tangentBend';
+  /** 目标几何来源：空字符串表示构造线，否则为前序钢筋组 id */
+  targetItemId: string;
+  turnAngle: number;
+  clearance: number;
+  includeSelfRadius: boolean;
+  bendRadius: number;
+  contactLength: number;
+  exitMode: TangentBendExitMode;
+  exitAngle: number;
+  tangentSide: 'alongRay' | 'left' | 'right';
+  /** 作为辅助线：参与定位，但不计入钢筋、不参与倒圆 */
+  auxiliary?: boolean;
+}
+
+export interface CloseSegment {
+  id: string;
+  kind: 'close';
+  mode: 'open' | 'direct';
+}
+
+export type SegmentStep =
+  | StartSegment
+  | StraightSegment
+  | ArcSegment
+  | TangentBendSegment
+  | CloseSegment;
+
+/** 段落求值产物，供画布高亮与命中测试 */
+export interface SegmentSpan {
+  segmentId: string;
+  index: number;
+  kind: SegmentKind;
+  start: Vec2;
+  end: Vec2;
+  curves: Curve[];
+  /** 辅助线段：曲线仅用于虚线显示，不计入钢筋 */
+  auxiliary?: boolean;
+}
+
 export type RayClearanceMode = 'normal' | 'alongRay';
 export type RayTangentSide = 'right' | 'left' | 'alongRay';
 
@@ -132,6 +233,8 @@ export interface Item {
     nodes: GraphNode[];
     edges: GraphEdge[];
   };
+  /** 存在时表示该钢筋组使用简化段落编辑，不使用节点图 */
+  segments?: SegmentStep[];
 }
 
 export type Severity = 'error' | 'warning';
@@ -144,6 +247,7 @@ export interface Issue {
   itemId: string;
   nodeId?: string;
   rebarId?: string;
+  segmentId?: string;
 }
 
 export interface ItemResult {
@@ -151,6 +255,7 @@ export interface ItemResult {
   construction?: Construction;
   rebars?: Rebar[];
   nodeOutputs?: Record<string, Record<string, any>>;
+  segmentSpans?: SegmentSpan[];
   issues: Issue[];
   valid: boolean;
   evaluated: boolean;
