@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GraphNode, Item } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
-import { exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
+import { exposedParamNodesFor, exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
 import { useAppStore } from '../store';
 import { saveItemToLibrary } from '../templates';
 
@@ -115,10 +115,11 @@ function ItemInspector({ item }: { item: Item }) {
   const currentIndex = items.findIndex((i) => i.id === item.id);
   const earlier = items.slice(0, Math.max(0, currentIndex));
   const rebarTargets = earlier.filter((i) => i.kind === 'rebar');
-  const paramTargets = earlier.filter((i) =>
-    i.graph.nodes.some(
-      (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-    ),
+  const paramTargets = earlier.filter(
+    (i) => exposedParamNodesFor(i.graph.nodes, 'number').length > 0,
+  );
+  const pointTargets = earlier.filter(
+    (i) => exposedParamNodesFor(i.graph.nodes, 'point').length > 0,
   );
   const issues = result?.issues ?? [];
   const construction = item.kind === 'construction' ? result?.construction : undefined;
@@ -378,9 +379,7 @@ function ItemInspector({ item }: { item: Item }) {
               const targetId = String(node.data.props.targetItemId ?? '');
               const targetItem = paramTargets.find((t) => t.id === targetId);
               const targetParams = targetItem
-                ? targetItem.graph.nodes.filter(
-                    (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-                  )
+                ? exposedParamNodesFor(targetItem.graph.nodes, 'number')
                 : [];
               const paramKey = String(node.data.props.paramKey ?? '');
               const validParam = targetParams.some((p) => String(p.data.props.key ?? '') === paramKey);
@@ -405,9 +404,9 @@ function ItemInspector({ item }: { item: Item }) {
                       value={targetItem ? targetId : ''}
                       onChange={(e) => {
                         const nextTarget = paramTargets.find((t) => t.id === e.target.value);
-                        const firstParam = nextTarget?.graph.nodes.find(
-                          (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-                        );
+                        const firstParam = nextTarget
+                          ? exposedParamNodesFor(nextTarget.graph.nodes, 'number')[0]
+                          : undefined;
                         updateNodeProps(item.id, node.id, {
                           targetItemId: e.target.value,
                           paramKey: String(firstParam?.data.props.key ?? ''),
@@ -430,6 +429,70 @@ function ItemInspector({ item }: { item: Item }) {
                     >
                       <option value="">参数…</option>
                       {targetParams.map((p) => (
+                        <option key={p.id} value={String(p.data.props.key)}>
+                          {String(p.data.props.label ?? p.data.props.key)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            }
+
+            if (node.data.kind === 'ref.point') {
+              const targetId = String(node.data.props.targetItemId ?? '');
+              const targetItem = pointTargets.find((t) => t.id === targetId);
+              const targetPoints = targetItem
+                ? exposedParamNodesFor(targetItem.graph.nodes, 'point')
+                : [];
+              const paramKey = String(node.data.props.paramKey ?? '');
+              const validParam = targetPoints.some((p) => String(p.data.props.key ?? '') === paramKey);
+              return (
+                <div
+                  className={`ref-card ${!targetItem || !validParam ? 'is-unbound' : ''}`}
+                  key={node.id}
+                >
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">{displayLabel}</span>
+                    <button
+                      className="icon-button"
+                      onClick={() => selectNode(node.id)}
+                      title="定位到节点图（可改显示名）"
+                    >
+                      ↗
+                    </button>
+                  </div>
+                  <div className="ref-select-pair">
+                    <select
+                      className="ref-select"
+                      value={targetItem ? targetId : ''}
+                      onChange={(e) => {
+                        const nextTarget = pointTargets.find((t) => t.id === e.target.value);
+                        const firstPoint = nextTarget
+                          ? exposedParamNodesFor(nextTarget.graph.nodes, 'point')[0]
+                          : undefined;
+                        updateNodeProps(item.id, node.id, {
+                          targetItemId: e.target.value,
+                          paramKey: String(firstPoint?.data.props.key ?? ''),
+                        });
+                      }}
+                    >
+                      <option value="">对象…</option>
+                      {pointTargets.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="ref-select"
+                      value={validParam ? paramKey : ''}
+                      onChange={(e) =>
+                        updateNodeProps(item.id, node.id, { paramKey: e.target.value })
+                      }
+                    >
+                      <option value="">控制点…</option>
+                      {targetPoints.map((p) => (
                         <option key={p.id} value={String(p.data.props.key)}>
                           {String(p.data.props.label ?? p.data.props.key)}
                         </option>
@@ -484,17 +547,19 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
 
   const currentIndex = items.findIndex((i) => i.id === item.id);
   const earlier = items.slice(0, Math.max(0, currentIndex));
-  const paramTargets = earlier.filter((i) =>
-    i.graph.nodes.some(
-      (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-    ),
+  const paramTargets = earlier.filter(
+    (i) => exposedParamNodesFor(i.graph.nodes, 'number').length > 0,
+  );
+  const pointTargets = earlier.filter(
+    (i) => exposedParamNodesFor(i.graph.nodes, 'point').length > 0,
   );
   const rebarTargets = earlier.filter((i) => i.kind === 'rebar');
   const targetItem = items.find((i) => i.id === node.data.props.targetItemId);
   const targetParams = targetItem
-    ? targetItem.graph.nodes.filter(
-        (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-      )
+    ? exposedParamNodesFor(targetItem.graph.nodes, 'number')
+    : [];
+  const targetPoints = targetItem
+    ? exposedParamNodesFor(targetItem.graph.nodes, 'point')
     : [];
   const nodeIssues = (results[item.id]?.issues ?? []).filter((i) => i.nodeId === node.id);
 
@@ -622,6 +687,27 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
         </div>
       ) : null}
 
+      {node.data.kind === 'param.pass' ? (
+        <div className="section">
+          <div className="section-title">传递参数设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：顶筋起弯点、箍筋间距"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>参数键</label>
+            <input value={String(node.data.props.key ?? '')} readOnly />
+          </div>
+          <div className="muted">
+            把上游节点的计算结果以该参数键暴露，后续钢筋组可用「参数引用」节点引用；该节点无需连到输出。
+          </div>
+        </div>
+      ) : null}
+
       {node.data.kind === 'ref.param' ? (
         <div className="section">
           <div className="section-title">引用设置</div>
@@ -639,9 +725,9 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               value={String(node.data.props.targetItemId ?? '')}
               onChange={(e) => {
                 const nextTarget = items.find((i) => i.id === e.target.value);
-                const firstParam = nextTarget?.graph.nodes.find(
-                  (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-                );
+                const firstParam = nextTarget
+                  ? exposedParamNodesFor(nextTarget.graph.nodes, 'number')[0]
+                  : undefined;
                 updateNodeProps(item.id, node.id, {
                   targetItemId: e.target.value,
                   paramKey: String(firstParam?.data.props.key ?? ''),
@@ -670,7 +756,59 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               ))}
             </select>
           </div>
-          <div className="muted">自定义显示名后，在图形视图的属性栏即可直接识别并下拉切换。</div>
+          <div className="muted">可选前序对象的数值参数或「传递参数」节点；自定义显示名后，在图形视图的属性栏即可直接识别并下拉切换。</div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'ref.point' ? (
+        <div className="section">
+          <div className="section-title">引用设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：顶部控制点、左侧控制点"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>前序对象</label>
+            <select
+              value={String(node.data.props.targetItemId ?? '')}
+              onChange={(e) => {
+                const nextTarget = items.find((i) => i.id === e.target.value);
+                const firstPoint = nextTarget
+                  ? exposedParamNodesFor(nextTarget.graph.nodes, 'point')[0]
+                  : undefined;
+                updateNodeProps(item.id, node.id, {
+                  targetItemId: e.target.value,
+                  paramKey: String(firstPoint?.data.props.key ?? ''),
+                });
+              }}
+            >
+              <option value="">未选择</option>
+              {pointTargets.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label>控制点</label>
+            <select
+              value={String(node.data.props.paramKey ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { paramKey: e.target.value })}
+            >
+              <option value="">未选择</option>
+              {targetPoints.map((n) => (
+                <option key={n.id} value={String(n.data.props.key)}>
+                  {String(n.data.props.label ?? n.data.props.key)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="muted">引用前序对象中暴露的「控制点参数」，输出可直接接入几何节点。</div>
         </div>
       ) : null}
 

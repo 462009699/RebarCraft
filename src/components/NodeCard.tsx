@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Handle, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
+import { exposedParamNodesFor, exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
 import type { GraphNode, PortDef } from '../model';
 import { useAppStore } from '../store';
 
@@ -41,9 +41,13 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
   const incoming = edges.filter((e) => e.target === id);
   const connectedHandles = new Set(incoming.map((e) => e.targetHandle));
   const targetItem = items.find((i) => i.id === props.targetItemId);
-  const targetParam = targetItem?.graph.nodes.find(
-    (n) => n.data.kind === 'param.number' && n.data.props.key === props.paramKey,
-  );
+  const targetParam =
+    targetItem && (data.kind === 'ref.param' || data.kind === 'ref.point')
+      ? exposedParamNodesFor(
+          targetItem.graph.nodes,
+          data.kind === 'ref.param' ? 'number' : 'point',
+        ).find((n) => n.data.props.key === props.paramKey)
+      : undefined;
   const multiTargetIds =
     data.kind === 'ref.rebarGroups' && Array.isArray(props.targetItemIds)
       ? props.targetItemIds.map((id: unknown) => String(id))
@@ -248,7 +252,23 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
         </div>
       ) : null}
 
+      {data.kind === 'param.pass' ? (
+        <div className="node-extra node-ref">
+          <span className="node-ref-alias">{String(props.label ?? '传递参数')} · </span>
+          参数键 {String(props.key ?? '')}
+        </div>
+      ) : null}
+
       {data.kind === 'ref.param' ? (
+        <div className="node-extra node-ref">
+          {String(props.label ?? '').trim() ? (
+            <span className="node-ref-alias">{String(props.label)} · </span>
+          ) : null}
+          {targetItem ? `${targetItem.name} / ${String(targetParam?.data.props.label ?? props.paramKey)}` : '未选择引用对象'}
+        </div>
+      ) : null}
+
+      {data.kind === 'ref.point' ? (
         <div className="node-extra node-ref">
           {String(props.label ?? '').trim() ? (
             <span className="node-ref-alias">{String(props.label)} · </span>

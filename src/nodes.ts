@@ -145,8 +145,36 @@ const paramValue = (node: GraphNode): number => {
   return v;
 };
 
-const allParamNodes = (nodes: GraphNode[]) =>
-  nodes.filter((n) => n.data.kind === 'param.number');
+export type ParamRefType = 'number' | 'point';
+
+/**
+ * 收集可作为跨对象引用目标的参数节点。
+ * - number：数值参数 + 传递参数（中间计算结果）
+ * - point：控制点参数
+ */
+export function exposedParamNodesFor(
+  nodes: GraphNode[],
+  type: ParamRefType,
+): GraphNode[] {
+  return nodes.filter((n) => {
+    if (n.data.kind === 'param.pass') return type === 'number';
+    if (type === 'number') {
+      return n.data.kind === 'param.number' && n.data.props.exposed !== false;
+    }
+    return n.data.kind === 'param.point' && n.data.props.exposed !== false;
+  });
+}
+
+/** 读取传递参数节点在前序对象中已计算出的数值 */
+export function passNodeValue(
+  results: Record<string, { nodeOutputs?: Record<string, Record<string, any>> }>,
+  itemId: string,
+  nodeId: string,
+): number | undefined {
+  const raw = results[itemId]?.nodeOutputs?.[nodeId]?.value;
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(value) ? value : undefined;
+}
 
 const EXPR_VAR_NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] as const;
 
@@ -204,6 +232,20 @@ const NODE_LIST: NodeDef[] = [
         x: parseNum(node.data.props.x, '控制点 X'),
         y: parseNum(node.data.props.y, '控制点 Y'),
       },
+    }),
+  },
+  {
+    kind: 'param.pass',
+    label: '传递参数',
+    category: '输入',
+    inputs: [{ name: 'value', label: '数值', type: 'number' }],
+    outputs: [{ name: 'value', label: '数值', type: 'number' }],
+    defaultProps: {
+      key: '',
+      label: '传递参数',
+    },
+    evaluate: (inputs) => ({
+      value: parseNum(inputs.value, '传递参数'),
     }),
   },
   {
@@ -650,13 +692,49 @@ const NODE_LIST: NodeDef[] = [
       if (targetIndex < 0) throw new NodeError('G06', '引用的对象不存在');
       if (targetIndex >= currentIndex) throw new NodeError('G07', '只能引用列表中更靠前的对象');
       const target = ctx.items[targetIndex];
-      const paramNode = allParamNodes(target.graph.nodes).find(
+      const paramNode = exposedParamNodesFor(target.graph.nodes, 'number').find(
         (n) => String(n.data.props.key ?? '') === paramKey,
       );
-      if (!paramNode || paramNode.data.props.exposed === false) {
+      if (!paramNode) {
         throw new NodeError('G08', '引用的参数不存在或未暴露');
       }
+      if (paramNode.data.kind === 'param.pass') {
+        const value = passNodeValue(ctx.results, targetId, paramNode.id);
+        if (value === undefined) {
+          throw new NodeError('G08', '引用的传递参数尚未计算或无效');
+        }
+        return { value };
+      }
       return { value: paramValue(paramNode) };
+    },
+  },
+  {
+    kind: 'ref.point',
+    label: '控制点引用',
+    category: '引用',
+    inputs: [],
+    outputs: [{ name: 'point', label: '点', type: 'point' }],
+    defaultProps: { label: '', targetItemId: '', paramKey: '' },
+    evaluate: (_inputs, node, ctx) => {
+      const targetId = String(node.data.props.targetItemId ?? '');
+      const paramKey = String(node.data.props.paramKey ?? '');
+      const targetIndex = ctx.items.findIndex((i) => i.id === targetId);
+      const currentIndex = ctx.items.findIndex((i) => i.id === ctx.item.id);
+      if (targetIndex < 0) throw new NodeError('G06', '引用的对象不存在');
+      if (targetIndex >= currentIndex) throw new NodeError('G07', '只能引用列表中更靠前的对象');
+      const target = ctx.items[targetIndex];
+      const pointNode = exposedParamNodesFor(target.graph.nodes, 'point').find(
+        (n) => String(n.data.props.key ?? '') === paramKey,
+      );
+      if (!pointNode) {
+        throw new NodeError('G08', '引用的控制点不存在或未暴露');
+      }
+      return {
+        point: {
+          x: parseNum(pointNode.data.props.x, '控制点 X'),
+          y: parseNum(pointNode.data.props.y, '控制点 Y'),
+        },
+      };
     },
   },
   {

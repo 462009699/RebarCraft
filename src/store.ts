@@ -1,7 +1,13 @@
 import { addEdge, applyEdgeChanges, applyNodeChanges, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react';
 import { create } from 'zustand';
 import { evaluateAll } from './engine';
-import { defaultPropsFor, defaultValuesFor, getNodeDef, getNodeInputs } from './nodes';
+import {
+  defaultPropsFor,
+  defaultValuesFor,
+  exposedParamNodesFor,
+  getNodeDef,
+  getNodeInputs,
+} from './nodes';
 import type { Construction, GraphEdge, GraphNode, Item, ItemResult } from './model';
 import defaultProject from './defaultProject.json';
 import type {
@@ -396,10 +402,11 @@ function clearInvalidRefs(items: Item[]): Item[] {
         }
       } else {
         const targetId = String(props.targetItemId ?? '');
-        const valid = kind === 'ref.param' ? isEarlier(targetId, currentIndex) : isEarlierRebar(targetId, currentIndex);
+        const isParamRef = kind === 'ref.param' || kind === 'ref.point';
+        const valid = isParamRef ? isEarlier(targetId, currentIndex) : isEarlierRebar(targetId, currentIndex);
         if (targetId && !valid) {
           props.targetItemId = '';
-          if (kind === 'ref.param') props.paramKey = '';
+          if (isParamRef) props.paramKey = '';
           nodeChanged = true;
         }
       }
@@ -499,6 +506,15 @@ function newNode(
     props.exposed = true;
   }
 
+  if (kind === 'param.pass') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'param.pass').length
+      : 0;
+    props.key = `T${count + 1}_${uid().slice(0, 4)}`;
+    props.label = `传递参数 ${count + 1}`;
+  }
+
   if (kind === 'ref.param') {
     const current = items.find((i) => i.id === itemId);
     const count = current
@@ -508,12 +524,28 @@ function newNode(
     const currentIndex = items.findIndex((i) => i.id === itemId);
     const candidates = items.slice(0, Math.max(0, currentIndex));
     for (const item of candidates) {
-      const params = item.graph.nodes.filter(
-        (n) => n.data.kind === 'param.number' && n.data.props.exposed !== false,
-      );
+      const params = exposedParamNodesFor(item.graph.nodes, 'number');
       if (params.length) {
         props.targetItemId = item.id;
         props.paramKey = String(params[0].data.props.key ?? '');
+        break;
+      }
+    }
+  }
+
+  if (kind === 'ref.point') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'ref.point').length
+      : 0;
+    props.label = `引用控制点 ${count + 1}`;
+    const currentIndex = items.findIndex((i) => i.id === itemId);
+    const candidates = items.slice(0, Math.max(0, currentIndex));
+    for (const item of candidates) {
+      const points = exposedParamNodesFor(item.graph.nodes, 'point');
+      if (points.length) {
+        props.targetItemId = item.id;
+        props.paramKey = String(points[0].data.props.key ?? '');
         break;
       }
     }
@@ -1406,7 +1438,12 @@ export const useAppStore = create<AppState>((set, get) => {
       const dy = offset?.y ?? step;
       const usedKeys = new Set(
         item.graph.nodes
-          .filter((n) => n.data.kind === 'param.number' || n.data.kind === 'param.point')
+          .filter(
+            (n) =>
+              n.data.kind === 'param.number' ||
+              n.data.kind === 'param.point' ||
+              n.data.kind === 'param.pass',
+          )
           .map((n) => String(n.data.props.key ?? '')),
       );
       const idMap = new Map<string, string>();
@@ -1414,7 +1451,12 @@ export const useAppStore = create<AppState>((set, get) => {
         const id = `${n.data.kind.replace(/\./g, '_')}_${uid().slice(0, 8)}`;
         idMap.set(n.id, id);
         const props = { ...n.data.props };
-        if ((n.data.kind === 'param.number' || n.data.kind === 'param.point') && props.key) {
+        if (
+          (n.data.kind === 'param.number' ||
+            n.data.kind === 'param.point' ||
+            n.data.kind === 'param.pass') &&
+          props.key
+        ) {
           const base = `${String(props.key)}_copy`;
           let key = base;
           let index = 2;
@@ -1665,7 +1707,8 @@ export const useAppStore = create<AppState>((set, get) => {
             );
             if (validIds.length !== ids.length) unboundRefs += ids.length - validIds.length;
             props.targetItemIds = validIds;
-          } else if (n.data?.kind === 'ref.param') {
+          } else if (n.data?.kind === 'ref.param' || n.data?.kind === 'ref.point') {
+            const refKind = n.data.kind;
             const targetId = String(props.targetItemId ?? '');
             const paramKey = String(props.paramKey ?? '');
             const targetItem = existing.find((i) => i.id === targetId);
@@ -1674,12 +1717,10 @@ export const useAppStore = create<AppState>((set, get) => {
               props.paramKey = '';
               unboundRefs++;
             } else {
-              const hasParam = targetItem.graph.nodes.some(
-                (p) =>
-                  p.data.kind === 'param.number' &&
-                  p.data.props.exposed !== false &&
-                  String(p.data.props.key ?? '') === paramKey,
-              );
+              const hasParam = exposedParamNodesFor(
+                targetItem.graph.nodes,
+                refKind === 'ref.param' ? 'number' : 'point',
+              ).some((p) => String(p.data.props.key ?? '') === paramKey);
               if (!hasParam) {
                 props.paramKey = '';
                 unboundRefs++;
