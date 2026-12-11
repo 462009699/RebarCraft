@@ -1,4 +1,4 @@
-import { sampleChain } from './geometry';
+﻿import { sampleChain } from './geometry';
 import {
   buildCapBeamElevationLoop,
   capBeamBottomYAt,
@@ -150,6 +150,8 @@ export interface RebarPolyline3D {
   radius: number;
   color: [number, number, number];
   highlighted: boolean;
+  /** 归属实体名称（骨架/箍筋），导出时按它拆分对象与图层 */
+  owner: string;
 }
 
 export interface CapBeamSceneData {
@@ -184,13 +186,17 @@ function pushTri(
   if (c2) arr.push(c2[0], c2[1], c2[2]);
 }
 
-function buildTubeMesh(polylines: RebarPolyline3D[]): {
+export function buildTubeGeometry(
+  polylines: RebarPolyline3D[],
+  options: { sides?: number } = {},
+): {
   verts: Float32Array;
   vertCount: number;
 } {
   let totalSegs = 0;
   for (const pl of polylines) totalSegs += Math.max(0, pl.points.length - 1);
-  const sides = totalSegs > 12000 ? 4 : 6;
+  // 屏幕实时预览用低面数；导出（CAD/BIM 里会被放大查看）需要足够多的截面边数，否则钢筋截面是六边形
+  const sides = Math.max(3, Math.floor(options.sides ?? (totalSegs > 12000 ? 4 : 6)));
   const data: number[] = [];
 
   for (const pl of polylines) {
@@ -353,6 +359,7 @@ export function buildCapBeamScene(
           radius: Math.max(8, r.diameter * 0.65),
           color: col,
           highlighted: isSelected,
+          owner: sk.entity.name,
         });
       }
     }
@@ -373,12 +380,13 @@ export function buildCapBeamScene(
           radius: Math.max(6, r.diameter * 0.65),
           color: col,
           highlighted: isSelected,
+          owner: st.entity.name,
         });
       }
     }
   }
 
-  const tubes = buildTubeMesh(polylines);
+  const tubes = buildTubeGeometry(polylines);
 
   return {
     concreteVerts: new Float32Array(concreteData),
@@ -391,306 +399,6 @@ export function buildCapBeamScene(
     concretePolygon: polyPts,
     params,
   };
-}
-
-const VS_SOLID = `
-attribute vec3 aPos;
-attribute vec3 aNorm;
-attribute vec3 aColor;
-uniform mat4 uMVP;
-varying vec3 vNorm;
-varying vec3 vColor;
-void main() {
-  vNorm = aNorm;
-  vColor = aColor;
-  gl_Position = uMVP * vec4(aPos, 1.0);
-}
-`;
-
-const FS_SOLID = `
-precision mediump float;
-varying vec3 vNorm;
-varying vec3 vColor;
-uniform float uAlpha;
-void main() {
-  vec3 n = normalize(vNorm);
-  vec3 l1 = normalize(vec3(0.45, 0.8, 0.55));
-  vec3 l2 = normalize(vec3(-0.6, -0.35, -0.45));
-  float diff = max(dot(n, l1), 0.0) * 0.68 + max(dot(n, l2), 0.0) * 0.25;
-  vec3 col = vColor * (0.36 + diff);
-  gl_FragColor = vec4(col, uAlpha);
-}
-`;
-
-const VS_FLAT = `
-attribute vec3 aPos;
-attribute vec3 aNorm;
-uniform mat4 uMVP;
-varying vec3 vNorm;
-void main() {
-  vNorm = aNorm;
-  gl_Position = uMVP * vec4(aPos, 1.0);
-}
-`;
-
-const FS_FLAT = `
-precision mediump float;
-varying vec3 vNorm;
-uniform vec4 uColor;
-void main() {
-  vec3 n = normalize(vNorm);
-  vec3 l1 = normalize(vec3(0.45, 0.85, 0.55));
-  float diff = max(abs(dot(n, l1)), 0.0) * 0.45 + 0.55;
-  gl_FragColor = vec4(uColor.rgb * diff, uColor.a);
-}
-`;
-
-const VS_LINE = `
-attribute vec3 aPos;
-uniform mat4 uMVP;
-void main() {
-  gl_Position = uMVP * vec4(aPos, 1.0);
-}
-`;
-
-const FS_LINE = `
-precision mediump float;
-uniform vec4 uColor;
-void main() {
-  gl_FragColor = uColor;
-}
-`;
-
-function compileShader(gl: WebGLRenderingContext, type: number, src: string): WebGLShader {
-  const s = gl.createShader(type)!;
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(s);
-    gl.deleteShader(s);
-    throw new Error(`Shader error: ${info}`);
-  }
-  return s;
-}
-
-function linkProgram(gl: WebGLRenderingContext, vsSrc: string, fsSrc: string): WebGLProgram {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-  const prog = gl.createProgram()!;
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    const info = gl.getProgramInfoLog(prog);
-    gl.deleteProgram(prog);
-    throw new Error(`Program error: ${info}`);
-  }
-  return prog;
-}
-
-export class CapBeamGLRenderer {
-  private gl: WebGLRenderingContext;
-  private progSolid: WebGLProgram;
-  private progFlat: WebGLProgram;
-  private progLine: WebGLProgram;
-
-  private rebarBuf: WebGLBuffer;
-  private concreteBuf: WebGLBuffer;
-  private edgeBuf: WebGLBuffer;
-  private sectionQuadBuf: WebGLBuffer;
-  private sectionEdgeBuf: WebGLBuffer;
-
-  private rebarVertCount = 0;
-  private concreteVertCount = 0;
-  private concreteEdgeCount = 0;
-
-  constructor(gl: WebGLRenderingContext) {
-    this.gl = gl;
-    this.progSolid = linkProgram(gl, VS_SOLID, FS_SOLID);
-    this.progFlat = linkProgram(gl, VS_FLAT, FS_FLAT);
-    this.progLine = linkProgram(gl, VS_LINE, FS_LINE);
-    this.rebarBuf = gl.createBuffer()!;
-    this.concreteBuf = gl.createBuffer()!;
-    this.edgeBuf = gl.createBuffer()!;
-    this.sectionQuadBuf = gl.createBuffer()!;
-    this.sectionEdgeBuf = gl.createBuffer()!;
-  }
-
-  uploadScene(scene: CapBeamSceneData) {
-    const gl = this.gl;
-    this.rebarVertCount = scene.rebarVertCount;
-    this.concreteVertCount = scene.concreteVertCount;
-    this.concreteEdgeCount = scene.concreteEdgeCount;
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.rebarBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, scene.rebarVerts, gl.STATIC_DRAW);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.concreteBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, scene.concreteVerts, gl.STATIC_DRAW);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.edgeBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, scene.concreteEdgeVerts, gl.STATIC_DRAW);
-  }
-
-  render(
-    width: number,
-    height: number,
-    cam: OrbitCamera,
-    options: {
-      theme: 'dark' | 'light';
-      showConcrete: boolean;
-      showSectionPlane: boolean;
-      sectionX: number;
-      params: CapBeamParams;
-    },
-  ) {
-    const gl = this.gl;
-    gl.viewport(0, 0, width, height);
-    if (options.theme === 'light') {
-      gl.clearColor(0.955, 0.965, 0.98, 1);
-    } else {
-      gl.clearColor(0.043, 0.055, 0.075, 1);
-    }
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
-
-    const basis = cameraBasis(cam);
-    const proj = perspectiveMat4(cam.fovDeg, width / Math.max(1, height), 50, 200000);
-    const view = lookAtMat4(basis.eye, cam.target, basis.up);
-    const mvp = mulMat4(proj, view);
-
-    // 1. 不透明钢筋管
-    if (this.rebarVertCount > 0) {
-      gl.disable(gl.BLEND);
-      gl.depthMask(true);
-      gl.useProgram(this.progSolid);
-      gl.uniformMatrix4fv(gl.getUniformLocation(this.progSolid, 'uMVP'), false, mvp);
-      gl.uniform1f(gl.getUniformLocation(this.progSolid, 'uAlpha'), 1.0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.rebarBuf);
-      const stride = 9 * 4;
-      const aPos = gl.getAttribLocation(this.progSolid, 'aPos');
-      const aNorm = gl.getAttribLocation(this.progSolid, 'aNorm');
-      const aColor = gl.getAttribLocation(this.progSolid, 'aColor');
-      gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, stride, 0);
-      gl.enableVertexAttribArray(aNorm);
-      gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, stride, 3 * 4);
-      gl.enableVertexAttribArray(aColor);
-      gl.vertexAttribPointer(aColor, 3, gl.FLOAT, false, stride, 6 * 4);
-      gl.drawArrays(gl.TRIANGLES, 0, this.rebarVertCount);
-      gl.disableVertexAttribArray(aPos);
-      gl.disableVertexAttribArray(aNorm);
-      gl.disableVertexAttribArray(aColor);
-    }
-
-    // 2. 半透明混凝土与剖切面
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-
-    if (options.showConcrete && this.concreteVertCount > 0) {
-      gl.useProgram(this.progFlat);
-      gl.uniformMatrix4fv(gl.getUniformLocation(this.progFlat, 'uMVP'), false, mvp);
-      if (options.theme === 'light') {
-        gl.uniform4f(gl.getUniformLocation(this.progFlat, 'uColor'), 0.35, 0.56, 0.85, 0.14);
-      } else {
-        gl.uniform4f(gl.getUniformLocation(this.progFlat, 'uColor'), 0.38, 0.65, 0.98, 0.12);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.concreteBuf);
-      const stride = 6 * 4;
-      const aPos = gl.getAttribLocation(this.progFlat, 'aPos');
-      const aNorm = gl.getAttribLocation(this.progFlat, 'aNorm');
-      gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, stride, 0);
-      gl.enableVertexAttribArray(aNorm);
-      gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, stride, 3 * 4);
-      gl.drawArrays(gl.TRIANGLES, 0, this.concreteVertCount);
-      gl.disableVertexAttribArray(aPos);
-      gl.disableVertexAttribArray(aNorm);
-    }
-
-    const sx = Math.max(0, Math.min(options.params.length, options.sectionX));
-    const y0 = capBeamBottomYAt(options.params, sx);
-    const y1 = options.params.height;
-    const W = options.params.width;
-
-    if (options.showSectionPlane) {
-      const pad = 120;
-      const qVerts = new Float32Array([
-        sx, y0 - pad, -pad, 1, 0, 0,
-        sx, y0 - pad, W + pad, 1, 0, 0,
-        sx, y1 + pad, W + pad, 1, 0, 0,
-        sx, y0 - pad, -pad, 1, 0, 0,
-        sx, y1 + pad, W + pad, 1, 0, 0,
-        sx, y1 + pad, -pad, 1, 0, 0,
-      ]);
-      gl.useProgram(this.progFlat);
-      gl.uniformMatrix4fv(gl.getUniformLocation(this.progFlat, 'uMVP'), false, mvp);
-      gl.uniform4f(gl.getUniformLocation(this.progFlat, 'uColor'), 0.08, 0.72, 0.65, 0.22);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.sectionQuadBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, qVerts, gl.DYNAMIC_DRAW);
-      const stride = 6 * 4;
-      const aPos = gl.getAttribLocation(this.progFlat, 'aPos');
-      const aNorm = gl.getAttribLocation(this.progFlat, 'aNorm');
-      gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, stride, 0);
-      gl.enableVertexAttribArray(aNorm);
-      gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, stride, 3 * 4);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-      gl.disableVertexAttribArray(aPos);
-      gl.disableVertexAttribArray(aNorm);
-    }
-
-    // 3. 轮廓棱线与剖切边框
-    gl.depthMask(true);
-    gl.useProgram(this.progLine);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.progLine, 'uMVP'), false, mvp);
-    const aLinePos = gl.getAttribLocation(this.progLine, 'aPos');
-
-    if (options.showConcrete && this.concreteEdgeCount > 0) {
-      if (options.theme === 'light') {
-        gl.uniform4f(gl.getUniformLocation(this.progLine, 'uColor'), 0.22, 0.45, 0.78, 0.72);
-      } else {
-        gl.uniform4f(gl.getUniformLocation(this.progLine, 'uColor'), 0.38, 0.65, 0.98, 0.65);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.edgeBuf);
-      gl.enableVertexAttribArray(aLinePos);
-      gl.vertexAttribPointer(aLinePos, 3, gl.FLOAT, false, 0, 0);
-      gl.drawArrays(gl.LINES, 0, this.concreteEdgeCount);
-      gl.disableVertexAttribArray(aLinePos);
-    }
-
-    if (options.showSectionPlane) {
-      const pad = 120;
-      const eVerts = new Float32Array([
-        sx, y0 - pad, -pad, sx, y0 - pad, W + pad,
-        sx, y0 - pad, W + pad, sx, y1 + pad, W + pad,
-        sx, y1 + pad, W + pad, sx, y1 + pad, -pad,
-        sx, y1 + pad, -pad, sx, y0 - pad, -pad,
-      ]);
-      gl.uniform4f(gl.getUniformLocation(this.progLine, 'uColor'), 0.12, 0.85, 0.75, 0.95);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.sectionEdgeBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, eVerts, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(aLinePos);
-      gl.vertexAttribPointer(aLinePos, 3, gl.FLOAT, false, 0, 0);
-      gl.drawArrays(gl.LINES, 0, 8);
-      gl.disableVertexAttribArray(aLinePos);
-    }
-  }
-
-  dispose() {
-    const gl = this.gl;
-    gl.deleteBuffer(this.rebarBuf);
-    gl.deleteBuffer(this.concreteBuf);
-    gl.deleteBuffer(this.edgeBuf);
-    gl.deleteBuffer(this.sectionQuadBuf);
-    gl.deleteBuffer(this.sectionEdgeBuf);
-    gl.deleteProgram(this.progSolid);
-    gl.deleteProgram(this.progFlat);
-    gl.deleteProgram(this.progLine);
-  }
 }
 
 function projectPoint2D(

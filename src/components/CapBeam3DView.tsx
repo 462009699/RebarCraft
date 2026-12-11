@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildCapBeamScene,
   cameraBasis,
-  CapBeamGLRenderer,
   drawAxisGizmo,
   renderSceneFallback2D,
   type OrbitCamera,
 } from '../capbeam3d';
+import type { CapBeamExportFormat, CapBeamThreeRenderer } from '../capbeam3dThree';
 import { useAppStore } from '../store';
 
 function defaultIsoCamera(length: number, height: number, width: number): OrbitCamera {
@@ -33,15 +33,22 @@ export function CapBeam3DView({
   const selected = useAppStore((s) => s.capBeamSelected);
   const resolvedTheme = useAppStore((s) => s.resolvedTheme);
   const fitTick = useAppStore((s) => s.capBeamFitTick);
+  const showToast = useAppStore((s) => s.showToast);
 
   const [showConcrete, setShowConcrete] = useState(true);
   const [showSectionPlane, setShowSectionPlane] = useState(true);
-  const [useFallback2D, setUseFallback2D] = useState(false);
+  // three.js 是异步 chunk：ready 前不能碰 webgl canvas，否则会被 2D 上下文占用
+  const [glStatus, setGlStatus] = useState<'loading' | 'ready' | 'fallback'>('loading');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportSplit, setExportSplit] = useState(true);
+  const [exportConcrete, setExportConcrete] = useState(true);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement>(null);
-  const rendererRef = useRef<CapBeamGLRenderer | null>(null);
+  const rendererRef = useRef<CapBeamThreeRenderer | null>(null);
+  const drawNowRef = useRef<() => void>(() => {});
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   const camRef = useRef<OrbitCamera>(
@@ -59,43 +66,48 @@ export function CapBeam3DView({
     () => buildCapBeamScene(params, evaluated, selected),
     [params, evaluated, selected],
   );
+  const sceneRef = useRef(scene);
 
   const drawNow = useCallback(() => {
     const w = size.w;
     const h = size.h;
     if (!w || !h) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pw = Math.max(1, Math.round(w * dpr));
-    const ph = Math.max(1, Math.round(h * dpr));
 
     const glCanvas = glCanvasRef.current;
     const hudCanvas = hudCanvasRef.current;
     if (!glCanvas || !hudCanvas) return;
 
-    if (glCanvas.width !== pw || glCanvas.height !== ph) {
-      glCanvas.width = pw;
-      glCanvas.height = ph;
-    }
+    // HUD 叠层始终按 DPR 放大
+    const pw = Math.max(1, Math.round(w * dpr));
+    const ph = Math.max(1, Math.round(h * dpr));
     if (hudCanvas.width !== pw || hudCanvas.height !== ph) {
       hudCanvas.width = pw;
       hudCanvas.height = ph;
     }
 
     const renderer = rendererRef.current;
-    if (renderer && !useFallback2D) {
-      renderer.render(pw, ph, camRef.current, {
+    if (renderer && glStatus === 'ready') {
+      renderer.setSize(w, h, dpr);
+      renderer.render({
         theme: resolvedTheme,
         showConcrete,
         showSectionPlane,
         sectionX,
         params,
       });
-    } else {
+      // OrbitControls 会改相机，这里反算回 OrbitCamera 供坐标轴指示器使用
+      camRef.current = renderer.getOrbitCamera();
+    } else if (glStatus === 'fallback') {
+      if (glCanvas.width !== pw || glCanvas.height !== ph) {
+        glCanvas.width = pw;
+        glCanvas.height = ph;
+      }
       const ctx2d = glCanvas.getContext('2d');
       if (ctx2d) {
         ctx2d.save();
         ctx2d.scale(dpr, dpr);
-        renderSceneFallback2D(ctx2d, w, h, scene, camRef.current, {
+        renderSceneFallback2D(ctx2d, w, h, sceneRef.current, camRef.current, {
           theme: resolvedTheme,
           showConcrete,
           showSectionPlane,
@@ -112,7 +124,11 @@ export function CapBeam3DView({
       drawAxisGizmo(hudCtx, w, h, camRef.current, resolvedTheme);
       hudCtx.restore();
     }
-  }, [size, useFallback2D, resolvedTheme, showConcrete, showSectionPlane, sectionX, params, scene]);
+  }, [size, glStatus, resolvedTheme, showConcrete, showSectionPlane, sectionX, params]);
+
+  useEffect(() => {
+    drawNowRef.current = drawNow;
+  }, [drawNow]);
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -124,35 +140,51 @@ export function CapBeam3DView({
     return () => ro.disconnect();
   }, []);
 
+  // three.js 渲染器在独立 chunk 中，首次挂载时按需加载；失败则退回 Canvas 2D
   useEffect(() => {
-    const canvas = glCanvasRef.current;
-    if (!canvas) return;
-    const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
-    if (!gl) {
-      setUseFallback2D(true);
-      return;
-    }
-    try {
-      const renderer = new CapBeamGLRenderer(gl);
-      rendererRef.current = renderer;
-      renderer.uploadScene(scene);
-      drawNow();
-      return () => {
-        renderer.dispose();
-        rendererRef.current = null;
-      };
-    } catch {
-      setUseFallback2D(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const glCanvas = glCanvasRef.current;
+    const hudCanvas = hudCanvasRef.current;
+    if (!glCanvas || !hudCanvas) return;
+
+    let cancelled = false;
+    let instance: CapBeamThreeRenderer | null = null;
+
+    import('../capbeam3dThree')
+      .then((mod) => {
+        if (cancelled) return;
+        try {
+          instance = new mod.CapBeamThreeRenderer(glCanvas, hudCanvas, {
+            onChange: () => drawNowRef.current(),
+          });
+        } catch (e) {
+          console.warn('[capbeam3d] three.js 初始化失败，退回 Canvas 2D 兜底渲染', e);
+          setGlStatus('fallback');
+          return;
+        }
+        rendererRef.current = instance;
+        instance.uploadScene(sceneRef.current);
+        instance.setOrbitCamera(camRef.current);
+        setGlStatus('ready');
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        console.warn('[capbeam3d] three.js chunk 加载失败，退回 Canvas 2D 兜底渲染', e);
+        setGlStatus('fallback');
+      });
+
+    return () => {
+      cancelled = true;
+      instance?.dispose();
+      rendererRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (rendererRef.current && !useFallback2D) {
-      rendererRef.current.uploadScene(scene);
-    }
+    sceneRef.current = scene;
+    const renderer = rendererRef.current;
+    if (renderer) renderer.uploadScene(scene);
     drawNow();
-  }, [scene, useFallback2D, drawNow]);
+  }, [scene, drawNow]);
 
   useEffect(() => {
     drawNow();
@@ -171,6 +203,7 @@ export function CapBeam3DView({
       } else {
         camRef.current = { target, yaw: Math.PI * 0.5, pitch: 1.48, distance: diag * 1.1, fovDeg: 36 };
       }
+      rendererRef.current?.setOrbitCamera(camRef.current);
       drawNow();
     },
     [params.length, params.height, params.width, drawNow],
@@ -184,7 +217,9 @@ export function CapBeam3DView({
     }
   }, [fitTick, setPreset]);
 
+  // 仅在 2D 兜底模式下需要手写滚轮/拖拽交互；three 模式交给 OrbitControls
   useEffect(() => {
+    if (glStatus !== 'fallback') return;
     const el = hudCanvasRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
@@ -194,11 +229,11 @@ export function CapBeam3DView({
         ...camRef.current,
         distance: Math.max(800, Math.min(120000, camRef.current.distance * factor)),
       };
-      drawNow();
+      drawNowRef.current();
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [drawNow]);
+  }, [glStatus]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
@@ -239,7 +274,7 @@ export function CapBeam3DView({
         },
       };
     }
-    drawNow();
+    drawNowRef.current();
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -252,6 +287,38 @@ export function CapBeam3DView({
       dragRef.current = null;
     }
   };
+
+  const handleExport = async (format: CapBeamExportFormat) => {
+    setExportOpen(false);
+    const renderer = rendererRef.current;
+    if (!renderer) {
+      showToast('三维渲染器尚未就绪，暂时无法导出');
+      return;
+    }
+    setExporting(true);
+    try {
+      const { blob, fileName } = await renderer.exportModel(format, {
+        includeConcrete: exportConcrete,
+        splitObjects: exportSplit,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast(`已导出 ${fileName}`);
+    } catch (e) {
+      console.error('[capbeam3d] 导出失败', e);
+      showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const manualHandlers = glStatus === 'fallback';
 
   return (
     <div className="quad-pane">
@@ -308,13 +375,67 @@ export function CapBeam3DView({
         <canvas
           ref={hudCanvasRef}
           className="cap3d-hud"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerDown={manualHandlers ? onPointerDown : undefined}
+          onPointerMove={manualHandlers ? onPointerMove : undefined}
+          onPointerUp={manualHandlers ? onPointerUp : undefined}
+          onPointerCancel={manualHandlers ? onPointerUp : undefined}
           onContextMenu={(e) => e.preventDefault()}
           onDoubleClick={() => setPreset('iso')}
         />
+        <div
+          className="cap3d-export"
+          onMouseLeave={() => setExportOpen(false)}
+        >
+          {exportOpen ? (
+            <div className="cap3d-export-menu" role="menu">
+              <button type="button" role="menuitem" onClick={() => handleExport('glb')}>
+                glTF 二进制 (.glb)
+              </button>
+              <button type="button" role="menuitem" onClick={() => handleExport('gltf')}>
+                glTF 文本 (.gltf)
+              </button>
+              <button type="button" role="menuitem" onClick={() => handleExport('stl')}>
+                STL 网格 ({exportSplit ? '.zip' : '.stl'})
+              </button>
+              <button type="button" role="menuitem" onClick={() => handleExport('obj')}>
+                Wavefront OBJ (.obj)
+              </button>
+              <button type="button" role="menuitem" onClick={() => handleExport('ifc')}>
+                IFC 几何实体 (.ifc)
+              </button>
+              <div className="cap3d-export-sep" />
+              <label className="cap3d-export-check">
+                <input
+                  type="checkbox"
+                  checked={exportSplit}
+                  onChange={(e) => setExportSplit(e.target.checked)}
+                />
+                按钢筋分类拆分对象
+              </label>
+              <label className="cap3d-export-check">
+                <input
+                  type="checkbox"
+                  checked={exportConcrete}
+                  onChange={(e) => setExportConcrete(e.target.checked)}
+                />
+                含混凝土外框
+              </label>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="mini-btn cap3d-export-btn"
+            onClick={() => setExportOpen((v) => !v)}
+            disabled={glStatus !== 'ready' || exporting}
+            title={
+              glStatus === 'ready'
+                ? '导出为常见三维模型格式'
+                : '三维渲染器未就绪，无法导出'
+            }
+          >
+            {exporting ? '导出中…' : '导出'}
+          </button>
+        </div>
       </div>
     </div>
   );
