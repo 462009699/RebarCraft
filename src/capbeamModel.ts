@@ -10,6 +10,7 @@ export interface CapBeamParams {
   chamferWidth: number;
   chamferHeight: number;
   width: number;
+  cover: number;
 }
 
 export type PlacementMode = 'uniformCount' | 'uniformSpacing' | 'segmented' | 'explicit';

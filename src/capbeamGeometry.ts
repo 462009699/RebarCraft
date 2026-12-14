@@ -20,6 +20,9 @@ export function validateCapBeamParams(p: CapBeamParams): string | null {
   if (!Number.isFinite(p.width) || p.width <= 0) return '盖梁宽度必须大于 0';
   if (!Number.isFinite(p.chamferWidth) || p.chamferWidth < 0) return '倒角宽度不能为负数';
   if (!Number.isFinite(p.chamferHeight) || p.chamferHeight < 0) return '倒角高度不能为负数';
+  if (p.cover !== undefined && (!Number.isFinite(p.cover) || p.cover < 0)) {
+    return '保护层厚度不能为负数';
+  }
   if (p.chamferWidth > 0 && p.chamferWidth * 2 >= p.length) {
     return '两侧倒角宽度之和必须小于盖梁长度';
   }
@@ -32,13 +35,14 @@ export function validateCapBeamParams(p: CapBeamParams): string | null {
   return null;
 }
 
-function makeLineLoop(pts: Vec2[]): Loop {
+function makeLineLoop(pts: Vec2[], cover?: number): Loop {
   const curves = pts.map((p0, i) => ({
     kind: 'line' as const,
     p0,
     p1: pts[(i + 1) % pts.length],
   }));
-  return normalizeLoop({ curves });
+  const normalized = normalizeLoop({ curves });
+  return cover !== undefined ? { ...normalized, cover: Math.max(0, cover) } : normalized;
 }
 
 export function buildCapBeamElevationLoop(p: CapBeamParams): Loop {
@@ -46,22 +50,29 @@ export function buildCapBeamElevationLoop(p: CapBeamParams): Loop {
   const H = p.height;
   const cw = p.chamferWidth;
   const ch = p.chamferHeight;
+  const cover = Math.max(0, Number(p.cover ?? 40));
   if (cw > 1e-6 && ch > 1e-6) {
-    return makeLineLoop([
-      { x: cw, y: 0 },
-      { x: L - cw, y: 0 },
-      { x: L, y: ch },
+    return makeLineLoop(
+      [
+        { x: cw, y: 0 },
+        { x: L - cw, y: 0 },
+        { x: L, y: ch },
+        { x: L, y: H },
+        { x: 0, y: H },
+        { x: 0, y: ch },
+      ],
+      cover,
+    );
+  }
+  return makeLineLoop(
+    [
+      { x: 0, y: 0 },
+      { x: L, y: 0 },
       { x: L, y: H },
       { x: 0, y: H },
-      { x: 0, y: ch },
-    ]);
-  }
-  return makeLineLoop([
-    { x: 0, y: 0 },
-    { x: L, y: 0 },
-    { x: L, y: H },
-    { x: 0, y: H },
-  ]);
+    ],
+    cover,
+  );
 }
 
 export function capBeamBottomYAt(p: CapBeamParams, x: number): number {
@@ -82,12 +93,16 @@ export function buildCapBeamSectionLoop(p: CapBeamParams, x: number): Loop {
   const y0 = capBeamBottomYAt(p, x);
   const y1 = p.height;
   const W = p.width;
-  return makeLineLoop([
-    { x: 0, y: y0 },
-    { x: W, y: y0 },
-    { x: W, y: y1 },
-    { x: 0, y: y1 },
-  ]);
+  const cover = Math.max(0, Number(p.cover ?? 40));
+  return makeLineLoop(
+    [
+      { x: 0, y: y0 },
+      { x: W, y: y0 },
+      { x: W, y: y1 },
+      { x: 0, y: y1 },
+    ],
+    cover,
+  );
 }
 
 function makeParamNode(
@@ -120,12 +135,14 @@ function makeParamNode(
 }
 
 export function makeCapBeamElevationConstructionItem(p: CapBeamParams): Item {
+  const cover = Math.max(0, Number(p.cover ?? 40));
   const nodes: GraphNode[] = [
     makeParamNode('cap_length', '盖梁长度', p.length, 80, 60),
     makeParamNode('cap_height', '盖梁高度', p.height, 80, 180),
     makeParamNode('cap_chamfer_w', '倒角宽度', p.chamferWidth, 80, 300),
     makeParamNode('cap_chamfer_h', '倒角高度', p.chamferHeight, 80, 420),
     makeParamNode('cap_width', '盖梁宽度', p.width, 80, 540),
+    makeParamNode('cover', '保护层厚度', cover, 80, 660),
   ];
   return {
     id: 'construction',
@@ -141,12 +158,14 @@ export function makeCapBeamSectionConstructionItem(p: CapBeamParams, sectionX: n
   const clampedX = Math.max(0, Math.min(p.length, sectionX));
   const yBottom = capBeamBottomYAt(p, clampedX);
   const secHeight = Math.max(1, p.height - yBottom);
+  const cover = Math.max(0, Number(p.cover ?? 40));
   const nodes: GraphNode[] = [
     makeParamNode('cap_length', '盖梁长度', p.length, 80, 60),
     makeParamNode('cap_height', '盖梁高度', p.height, 80, 170),
     makeParamNode('cap_chamfer_w', '倒角宽度', p.chamferWidth, 80, 280),
     makeParamNode('cap_chamfer_h', '倒角高度', p.chamferHeight, 80, 390),
     makeParamNode('cap_width', '盖梁宽度', p.width, 80, 500),
+    makeParamNode('cover', '保护层厚度', cover, 80, 610),
     makeParamNode('section_height', '当前截面高度', secHeight, 340, 60),
     makeParamNode('section_bottom', '当前截面底标高', yBottom, 340, 170),
     makeParamNode('section_x', '截面位置 X', clampedX, 340, 280),
@@ -411,7 +430,10 @@ export function evaluateCapBeamEntity(
     if (!cached) {
       const cItem = makeCapBeamSectionConstructionItem(params, clampedX);
       const loop = buildCapBeamSectionLoop(params, clampedX);
-      const res = evaluateAll([cItem, ...entity.rebarGroups], { outer: loop });
+      const res = evaluateAll([cItem, ...entity.rebarGroups], {
+        outer: loop,
+        cover: Math.max(0, Number(params.cover ?? 40)),
+      });
       const rebars: Rebar[] = [];
       const instIssues: Issue[] = [];
       for (const g of entity.rebarGroups) {
@@ -493,13 +515,16 @@ export function evaluateCapBeamProject(project: CapBeamProject): CapBeamEvaluati
     };
   }
 
+  const cover = Math.max(0, Number(project.params.cover ?? 40));
   const elevationConstruction: Construction = {
     outer: buildCapBeamElevationLoop(project.params),
+    cover,
   };
   const clampedSectionX = Math.max(0, Math.min(project.params.length, project.sectionX));
   const sectionYBottom = capBeamBottomYAt(project.params, clampedSectionX);
   const sectionConstruction: Construction = {
     outer: buildCapBeamSectionLoop(project.params, clampedSectionX),
+    cover,
   };
 
   const skeletons = project.skeletons.map(

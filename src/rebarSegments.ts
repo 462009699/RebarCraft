@@ -281,6 +281,8 @@ export function appendStraightSegment(
     geometry?: Geometry[];
     clearance?: number;
     includeSelfRadius?: boolean;
+    includeTargetRadius?: boolean;
+    includeContourCover?: boolean;
     clearanceMode?: RayClearanceMode;
     afterHitTangent?: AfterHitTangentMode;
     targetX?: number;
@@ -305,10 +307,12 @@ export function appendStraightSegment(
     const targets = options.geometry ?? [];
     if (!targets.length) throw new Error('撞停模式缺少目标几何体输入');
     const baseClearance = options.clearance ?? 0;
-    const totalClearance = baseClearance + (options.includeSelfRadius ? path.diameter / 2 : 0);
     const afterMode = options.afterHitTangent ?? 'keep';
     const hit = rayProjectTargets(p0, dir, targets, {
-      clearance: totalClearance,
+      clearance: Math.max(0, baseClearance),
+      selfRadius: options.includeSelfRadius ? path.diameter / 2 : 0,
+      includeTargetRebarRadius: Boolean(options.includeTargetRadius),
+      includeContourCover: Boolean(options.includeContourCover),
       clearanceMode: options.clearanceMode ?? 'normal',
       tangentSide: afterMode === 'keep' ? 'alongRay' : afterMode,
     });
@@ -1827,6 +1831,8 @@ export function appendTangentBendSegment(
     turnAngle?: number;
     clearance?: number;
     includeSelfRadius?: boolean;
+    includeTargetRadius?: boolean;
+    includeContourCover?: boolean;
     bendRadius?: number;
     contactLength?: number;
     exitMode: TangentBendExitMode;
@@ -1839,8 +1845,6 @@ export function appendTangentBendSegment(
 
   const baseClearance = options.clearance ?? 0;
   if (baseClearance < -1e-6) throw new Error('退距不能为负数');
-  const totalClearance =
-    Math.max(0, baseClearance) + (options.includeSelfRadius ? path.diameter / 2 : 0);
 
   const contactLength = options.contactLength ?? 0;
   if (contactLength < -1e-6) throw new Error('贴靠平段长度不能为负数');
@@ -1856,7 +1860,10 @@ export function appendTangentBendSegment(
   const T1 = rotateDeg(unitVec(path.tangent, '路径切向'), options.turnAngle ?? 0);
 
   const hit = rayProjectTargets(p0, T1, options.geometry, {
-    clearance: totalClearance,
+    clearance: Math.max(0, baseClearance),
+    selfRadius: options.includeSelfRadius ? path.diameter / 2 : 0,
+    includeTargetRebarRadius: Boolean(options.includeTargetRadius),
+    includeContourCover: Boolean(options.includeContourCover),
     clearanceMode: 'normal',
   });
 

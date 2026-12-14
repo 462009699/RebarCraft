@@ -1935,6 +1935,39 @@ button {
   font-weight: 600;
 }
 
+.node-offset-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.node-offset-chip {
+  flex: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-chip);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.node-offset-chip:hover {
+  border-color: var(--ghost-border-hover);
+  color: var(--text-hover);
+}
+
+.node-offset-chip.is-active {
+  background: var(--surface-active);
+  border-color: var(--accent);
+  color: var(--accent-soft);
+  font-weight: 600;
+}
+
 /* handles */
 .node-card .react-flow__handle.port-dot {
   width: 9px;

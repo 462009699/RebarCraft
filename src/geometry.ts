@@ -526,6 +526,12 @@ export interface RayProjectionOptions {
   clearance?: number;
   clearanceMode?: RayClearanceMode;
   tangentSide?: RayTangentSide;
+  /** 自动叠加本筋半径（当前钢筋大样直径 / 2），默认 0 */
+  selfRadius?: number;
+  /** 命中目标为钢筋时自动叠加目标钢筋半径（目标直径 / 2），默认 false */
+  includeTargetRebarRadius?: boolean;
+  /** 命中目标为带保护层的外轮廓/构造线时自动叠加保护层厚度，默认 false */
+  includeContourCover?: boolean;
 }
 
 export interface RayProjectionResult {
@@ -547,60 +553,82 @@ interface RayHitCandidate {
   tEff: number;
 }
 
+interface CollectClearanceFlags {
+  selfRadius: number;
+  includeTargetRebarRadius: boolean;
+  includeContourCover: boolean;
+}
+
 function collectCurveGroups(
   input: Geometry | Geometry[],
   inheritedClearance: number,
-  inheritedIncludeRebarRadius: boolean,
+  flags: CollectClearanceFlags,
 ): CurveGroup[] {
   if (Array.isArray(input)) {
-    return input.flatMap((item) =>
-      collectCurveGroups(item, inheritedClearance, inheritedIncludeRebarRadius),
-    );
+    return input.flatMap((item) => collectCurveGroups(item, inheritedClearance, flags));
   }
   if (isClearanceTarget(input)) {
-    return collectCurveGroups(
-      input.geometry,
-      inheritedClearance + input.clearance,
-      inheritedIncludeRebarRadius || input.includeRebarRadius,
-    );
+    return collectCurveGroups(input.geometry, inheritedClearance + input.clearance, {
+      selfRadius: flags.selfRadius,
+      includeTargetRebarRadius: flags.includeTargetRebarRadius || input.includeRebarRadius,
+      includeContourCover: flags.includeContourCover || Boolean(input.includeContourCover),
+    });
   }
   if (isRebarPath(input)) {
-    const radiusAdd = inheritedIncludeRebarRadius ? input.diameter / 2 : 0;
+    const radiusAdd = flags.includeTargetRebarRadius ? input.diameter / 2 : 0;
     return [
       {
         curves: input.curves,
         closed: input.closed,
-        clearance: inheritedClearance + radiusAdd,
+        clearance: inheritedClearance + flags.selfRadius + radiusAdd,
       },
     ];
   }
   if ((input as Curve).kind === 'line' || (input as Curve).kind === 'arc') {
-    return [{ curves: [input as Curve], closed: false, clearance: inheritedClearance }];
-  }
-  if ((input as Construction).outer) {
     return [
       {
-        curves: (input as Construction).outer.curves,
+        curves: [input as Curve],
+        closed: false,
+        clearance: inheritedClearance + flags.selfRadius,
+      },
+    ];
+  }
+  if ((input as Construction).outer) {
+    const c = input as Construction;
+    const coverVal = Math.max(0, Number(c.cover ?? c.outer.cover ?? 0));
+    const coverAdd = flags.includeContourCover ? coverVal : 0;
+    return [
+      {
+        curves: c.outer.curves,
         closed: true,
-        clearance: inheritedClearance,
+        clearance: inheritedClearance + flags.selfRadius + coverAdd,
       },
     ];
   }
   if ((input as Rebar).chain) {
     const r = input as Rebar;
-    const radiusAdd = inheritedIncludeRebarRadius ? r.diameter / 2 : 0;
+    const radiusAdd = flags.includeTargetRebarRadius ? r.diameter / 2 : 0;
     return [
       {
         curves: r.chain.curves,
         closed: r.chain.closed,
-        clearance: inheritedClearance + radiusAdd,
+        clearance: inheritedClearance + flags.selfRadius + radiusAdd,
       },
     ];
   }
   if ((input as Chain).curves) {
     const c = input as Chain | Loop;
     const closed = 'closed' in c ? Boolean(c.closed) : true;
-    return [{ curves: c.curves, closed, clearance: inheritedClearance }];
+    const coverVal =
+      'cover' in c && typeof c.cover === 'number' ? Math.max(0, c.cover) : 0;
+    const coverAdd = flags.includeContourCover ? coverVal : 0;
+    return [
+      {
+        curves: c.curves,
+        closed,
+        clearance: inheritedClearance + flags.selfRadius + coverAdd,
+      },
+    ];
   }
   return [];
 }
@@ -879,10 +907,13 @@ export function rayProjectTargets(
   if (globalClearance < -1e-9) throw new Error('退距不能为负数');
   const clearanceMode: RayClearanceMode = options.clearanceMode ?? 'normal';
   const tangentSide: RayTangentSide = options.tangentSide ?? 'right';
+  const selfRadius = Math.max(0, options.selfRadius ?? 0);
 
-  const groups = collectCurveGroups(targets, Math.max(0, globalClearance), false).filter(
-    (g) => g.curves.length > 0,
-  );
+  const groups = collectCurveGroups(targets, Math.max(0, globalClearance), {
+    selfRadius,
+    includeTargetRebarRadius: Boolean(options.includeTargetRebarRadius),
+    includeContourCover: Boolean(options.includeContourCover),
+  }).filter((g) => g.curves.length > 0);
   if (!groups.length) throw new Error('几何体没有可求交的曲线');
   for (const g of groups) {
     if (g.clearance < -1e-9) throw new Error('目标净距不能为负数');

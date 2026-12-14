@@ -172,7 +172,7 @@ CapBeam3DView.tsx           ← React 壳：尺寸监听、主题、工具条、
 
 ## 6. 节点系统
 
-- 注册表：`src/nodes.ts` 的 `NODE_LIST`（当前 62 种节点，`category` 六类：输入 10 / 几何 16 / 钢筋 9 / 引用 9（含 `ref.guideLine` 辅助线引用、`point.pick` 点筛选）/ 钢筋段落 15 / 输出 2；`kind` 前缀分别是 `param.*`、`math.*`+`point.*`+`vector.*`+`curve.*`+`contour.*`+`geom.*`、`rebar.*`、`ref.*`、`seg.*`、`output.*`）。
+- 注册表：`src/nodes.ts` 的 `NODE_LIST`（当前 63 种节点，`category` 六类：输入 11（含 `param.diameter` 本筋直径）/ 几何 16 / 钢筋 9 / 引用 9（含 `ref.guideLine` 辅助线引用、`point.pick` 点筛选）/ 钢筋段落 15 / 输出 2；`kind` 前缀分别是 `param.*`、`math.*`+`point.*`+`vector.*`+`curve.*`+`contour.*`+`geom.*`、`rebar.*`、`ref.*`、`seg.*`、`output.*`）。钢筋直径挂在钢筋大样（`Item.diameter`）上，外轮廓保护层厚度挂在轮廓（`simpleContour.cover` / `CapBeamParams.cover`）上，撞停与投影节点支持自动叠加「本筋半径 + 目标筋半径 + 外轮廓保护层」。
 - 加节点：往 `NODE_LIST` 里加一项（`kind/label/category/inputs/outputs/defaultProps/evaluate`），`Inspector` 与 `NodeCard` 自动支持；若需要自定义属性面板，在 `Inspector.tsx` 里按 `kind` 加分支（对应「参数设置/控制点设置/引用设置/投影设置」等 section）。
 - 求值纯函数化：`evaluate(inputs, node)` 返回输出 Map，节点间只通过端口传值。
 - 钢筋分段类节点（`seg.*`）依赖 `src/rebarSegments.ts` 的「按方向走一步」模型：直段、弯钩、弧段、沿边绕行、嵌套/分段阵列等。

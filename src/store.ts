@@ -1,7 +1,7 @@
 import { addEdge, applyEdgeChanges, applyNodeChanges, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react';
 import { arcPoint, bboxOfLoop } from './geometry';
 import { create } from 'zustand';
-import { evaluateAll } from './engine';
+import { evaluateAll, resolveItemDiameter } from './engine';
 import {
   defaultPropsFor,
   defaultValuesFor,
@@ -222,13 +222,17 @@ export interface AppState {
   addRebarGroup: () => void;
   deleteItem: (id: string) => void;
   reorderItems: (dragId: string, targetId: string, place: 'before' | 'after') => void;
-  updateItemMeta: (id: string, patch: Partial<Pick<Item, 'name' | 'color' | 'visible'>>) => void;
+  updateItemMeta: (
+    id: string,
+    patch: Partial<Pick<Item, 'name' | 'color' | 'visible' | 'diameter'>>,
+  ) => void;
 
   resetSample: () => void;
   importState: (raw: unknown) => boolean;
   importRebarGroup: (raw: unknown) => boolean;
 
   updateSimpleContourVertices: (itemId: string, vertices: Vec2[]) => void;
+  updateSimpleContourCover: (itemId: string, cover: number) => void;
   insertSimpleContourVertex: (itemId: string, afterIndex: number, point: Vec2) => void;
   removeSimpleContourVertex: (itemId: string, index: number) => void;
   setSimpleContourPreset: (itemId: string, preset: 'capbeam' | 'rect' | 'section') => void;
@@ -277,6 +281,7 @@ function cleanItems(items: Item[]): Item[] {
     kind: item.kind,
     name: item.name,
     color: item.color,
+    ...(item.kind === 'rebar' ? { diameter: resolveItemDiameter(item) } : {}),
     visible: item.visible,
     ...(item.simpleContour
       ? {
@@ -285,6 +290,7 @@ function cleanItems(items: Item[]): Item[] {
               x: Number(v.x),
               y: Number(v.y),
             })),
+            cover: Math.max(0, Number(item.simpleContour.cover ?? 40)),
           },
         }
       : {}),
@@ -386,9 +392,9 @@ export function createDefaultSimpleFreeItems(): Item[] {
     kind: 'construction',
     name: '外轮廓',
     visible: true,
-    simpleContour: { vertices: verts },
+    simpleContour: { vertices: verts, cover: 40 },
     graph: {
-      nodes: buildSimpleContourParamNodes(verts),
+      nodes: buildSimpleContourParamNodes(verts, [], 40),
       edges: [],
     },
   };
@@ -411,9 +417,9 @@ function createDefaultLibrarySceneItems(): Item[] {
     kind: 'construction',
     name: '测试外轮廓',
     visible: true,
-    simpleContour: { vertices: verts },
+    simpleContour: { vertices: verts, cover: 40 },
     graph: {
-      nodes: buildSimpleContourParamNodes(verts),
+      nodes: buildSimpleContourParamNodes(verts, [], 40),
       edges: [],
     },
   };
@@ -422,6 +428,7 @@ function createDefaultLibrarySceneItems(): Item[] {
     kind: 'rebar',
     name: '测试顶筋',
     color: '#38bdf8',
+    diameter: 20,
     visible: true,
     simpleRebar: {
       vertices: [
@@ -437,6 +444,7 @@ function createDefaultLibrarySceneItems(): Item[] {
     kind: 'rebar',
     name: '测试底筋',
     color: '#22c55e',
+    diameter: 20,
     visible: true,
     simpleRebar: {
       vertices: [
@@ -459,6 +467,7 @@ function makeBlankDetailItem(): Item {
     kind: 'rebar',
     name: '新建钢筋大样',
     color: REBAR_COLORS[0],
+    diameter: 16,
     visible: true,
     graph: {
       nodes: [
@@ -507,10 +516,12 @@ function loadSavedLibraryScene(): Item[] {
     if (!hasContour) return [...defaults, makeBlankDetailItem()];
     const fixed = loaded.map((i) => {
       if (i.kind === 'construction' && i.simpleContour) {
+        const cover = Math.max(0, Number(i.simpleContour.cover ?? 40));
         return {
           ...i,
+          simpleContour: { ...i.simpleContour, cover },
           graph: {
-            nodes: buildSimpleContourParamNodes(i.simpleContour.vertices, i.graph.nodes),
+            nodes: buildSimpleContourParamNodes(i.simpleContour.vertices, i.graph.nodes, cover),
             edges: [],
           },
         };
@@ -566,6 +577,7 @@ function loadSavedCapBeam(): CapBeamProject | null {
         rebarGroups: cleanItems(e.rebarGroups ?? []).map((g) => ({
           ...g,
           kind: g.kind === 'guide' ? 'guide' : 'rebar',
+          graph: pruneGraph(g.graph),
         })),
       }));
     const L = Number(parsed.params.length) || 12100;
@@ -579,6 +591,7 @@ function loadSavedCapBeam(): CapBeamProject | null {
         chamferWidth: Number(parsed.params.chamferWidth ?? 1300),
         chamferHeight: Number(parsed.params.chamferHeight ?? 1000),
         width: Number(parsed.params.width ?? 2400),
+        cover: Math.max(0, Number(parsed.params.cover ?? 40)),
       },
       sectionX: Math.max(0, Math.min(L, Number(parsed.sectionX ?? L / 2))),
       skeletons: normalizeEntities(parsed.skeletons, 'skeleton'),
@@ -633,7 +646,7 @@ function loadSaved(): { items: Item[]; evaluationMode: EvalMode } | null {
         })
       : rawItems;
     return {
-      items: cleanItems(items),
+      items: cleanItems(items).map((item) => ({ ...item, graph: pruneGraph(item.graph) })),
       evaluationMode: parsed.evaluationMode === 'manual' ? 'manual' : 'auto',
     };
   } catch {
@@ -660,6 +673,7 @@ export function buildRebarGroupExport(itemId: string): RebarGroupExport | null {
     kind: 'rebar-group',
     name: cleaned.name,
     color: cleaned.color,
+    diameter: cleaned.diameter,
     graph: cleaned.graph,
   };
 }
@@ -942,6 +956,7 @@ function getCapBeamOverrideConstruction(
       editing.kind === 'skeleton'
         ? buildCapBeamElevationLoop(project.params)
         : buildCapBeamSectionLoop(project.params, project.sectionX),
+    cover: Math.max(0, Number(project.params.cover ?? 40)),
   };
 }
 
@@ -1477,17 +1492,26 @@ export const useAppStore = create<AppState>((set, get) => {
             chamferWidth: Number(proj.params.chamferWidth),
             chamferHeight: Number(proj.params.chamferHeight),
             width: Number(proj.params.width),
+            cover: Math.max(0, Number(proj.params.cover ?? 40)),
           },
           sectionX: Math.max(0, Math.min(L, Number(proj.sectionX ?? L / 2))),
           skeletons: proj.skeletons.map((s) => ({
             ...s,
             kind: 'skeleton',
-            rebarGroups: cleanItems(s.rebarGroups ?? []).map((g) => ({ ...g, kind: 'rebar' })),
+            rebarGroups: cleanItems(s.rebarGroups ?? []).map((g) => ({
+              ...g,
+              kind: g.kind === 'guide' ? 'guide' : 'rebar',
+              graph: pruneGraph(g.graph),
+            })),
           })),
           stirrups: proj.stirrups.map((s) => ({
             ...s,
             kind: 'stirrup',
-            rebarGroups: cleanItems(s.rebarGroups ?? []).map((g) => ({ ...g, kind: 'rebar' })),
+            rebarGroups: cleanItems(s.rebarGroups ?? []).map((g) => ({
+              ...g,
+              kind: g.kind === 'guide' ? 'guide' : 'rebar',
+              graph: pruneGraph(g.graph),
+            })),
           })),
         };
         const evaluated = evaluateCapBeamProject(cleanProj);
@@ -1934,6 +1958,7 @@ export const useAppStore = create<AppState>((set, get) => {
         kind: 'rebar',
         name: `钢筋组 ${count + 1}`,
         color: REBAR_COLORS[count % REBAR_COLORS.length],
+        diameter: 16,
         visible: true,
         graph: { nodes: [output], edges: [] },
       };
@@ -2009,7 +2034,25 @@ export const useAppStore = create<AppState>((set, get) => {
     updateItemMeta: (id, patch) => {
       const state = get();
       const target = state.items.find((i) => i.id === id);
-      const nextItems = state.items.map((item) => (item.id === id ? { ...item, ...patch } : item));
+      const nextPatch = { ...patch };
+      if ('diameter' in nextPatch) {
+        nextPatch.diameter = Math.max(2, Number(nextPatch.diameter) || 16);
+      }
+      const nextItems = state.items.map((item) => {
+        if (item.id !== id) return item;
+        const updated: Item = { ...item, ...nextPatch };
+        if ('diameter' in nextPatch && item.simpleRebar) {
+          updated.simpleRebar = {
+            ...item.simpleRebar,
+            diameter: nextPatch.diameter as number,
+          };
+        }
+        return updated;
+      });
+      if ('diameter' in nextPatch) {
+        commit(nextItems, id);
+        return;
+      }
       const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
       const detailDirty =
         state.libraryDetailDirty ||
@@ -2138,11 +2181,22 @@ export const useAppStore = create<AppState>((set, get) => {
           targetHandle: e.targetHandle,
         }));
 
+        const inferredDiameter =
+          Number(parsed.diameter) > 0
+            ? Number(parsed.diameter)
+            : resolveItemDiameter({
+                id: newId,
+                kind: 'rebar',
+                name: uniqueName,
+                visible: true,
+                graph: { nodes: clonedNodes, edges: clonedEdges },
+              });
         const newItem: Item = {
           id: newId,
           kind: 'rebar',
           name: uniqueName,
           color: parsed.color ?? REBAR_COLORS[rebarCount % REBAR_COLORS.length],
+          diameter: inferredDiameter,
           visible: true,
           graph: pruneGraph({ nodes: clonedNodes, edges: clonedEdges }),
         };
@@ -2177,9 +2231,40 @@ export const useAppStore = create<AppState>((set, get) => {
         item.id === itemId
           ? {
               ...item,
-              simpleContour: { vertices: cleanVerts },
+              simpleContour: {
+                vertices: cleanVerts,
+                cover: Math.max(0, Number(item.simpleContour?.cover ?? 40)),
+              },
               graph: {
-                nodes: buildSimpleContourParamNodes(cleanVerts, item.graph.nodes),
+                nodes: buildSimpleContourParamNodes(
+                  cleanVerts,
+                  item.graph.nodes,
+                  Math.max(0, Number(item.simpleContour?.cover ?? 40)),
+                ),
+                edges: [],
+              },
+            }
+          : item,
+      );
+      commit(next, itemId);
+    },
+
+    updateSimpleContourCover: (itemId, cover) => {
+      const state = get();
+      const target = state.items.find((i) => i.id === itemId && i.kind === 'construction');
+      if (!target?.simpleContour) return;
+      const safeCover = Math.max(0, Math.round(Number(cover) * 100) / 100 || 0);
+      const next = state.items.map((item) =>
+        item.id === itemId && item.simpleContour
+          ? {
+              ...item,
+              simpleContour: { ...item.simpleContour, cover: safeCover },
+              graph: {
+                nodes: buildSimpleContourParamNodes(
+                  item.simpleContour.vertices,
+                  item.graph.nodes,
+                  safeCover,
+                ),
                 edges: [],
               },
             }
@@ -2248,6 +2333,7 @@ export const useAppStore = create<AppState>((set, get) => {
         kind: 'rebar',
         name: name?.trim() || `测试钢筋 ${testCount + 1}`,
         color: REBAR_COLORS[(testCount + 3) % REBAR_COLORS.length],
+        diameter,
         visible: true,
         simpleRebar: {
           vertices: cleanVerts,
@@ -2284,7 +2370,9 @@ export const useAppStore = create<AppState>((set, get) => {
           : {}),
       };
       const next = state.items.map((item) =>
-        item.id === itemId ? { ...item, simpleRebar: nextRebar } : item,
+        item.id === itemId
+          ? { ...item, diameter: nextRebar.diameter, simpleRebar: nextRebar }
+          : item,
       );
       commit(next, itemId);
     },
@@ -2481,11 +2569,22 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         const detailId = `lib_${uid().slice(0, 8)}`;
         const bound = autoBindGraphRefs(detail.graph, baseItems, detailId);
+        const detailDiameter =
+          Number(detail.diameter) > 0
+            ? Number(detail.diameter)
+            : resolveItemDiameter({
+                id: detailId,
+                kind: 'rebar',
+                name: detail.name || '未命名大样',
+                visible: true,
+                graph: bound.graph,
+              });
         const detailItem: Item = {
           id: detailId,
           kind: 'rebar',
           name: detail.name || '未命名大样',
           color: detail.color ?? '#f97316',
+          diameter: detailDiameter,
           visible: true,
           graph: pruneGraph(bound.graph),
         };
@@ -2519,7 +2618,7 @@ export const useAppStore = create<AppState>((set, get) => {
     newLibraryDetail: () => {
       const state = get();
       const baseItems = state.items.filter(
-        (i) => i.kind === 'construction' || Boolean(i.simpleRebar),
+        (i) => i.kind === 'construction' || i.kind === 'guide' || Boolean(i.simpleRebar),
       );
       const blank = makeBlankDetailItem();
       const nextItems = [...baseItems, blank];
@@ -2579,6 +2678,7 @@ export const useAppStore = create<AppState>((set, get) => {
           const meta = await updateTemplate(state.libraryActiveTemplateId, {
             name: cleaned.name,
             color: cleaned.color ?? null,
+            diameter: cleaned.diameter,
             group: state.libraryDetailGroup,
             description: state.libraryDetailDescription,
             graph: cleaned.graph,
@@ -2596,6 +2696,7 @@ export const useAppStore = create<AppState>((set, get) => {
             kind: 'rebar-group',
             name: cleaned.name,
             color: cleaned.color,
+            diameter: cleaned.diameter,
             group: state.libraryDetailGroup,
             description: state.libraryDetailDescription,
             preview,

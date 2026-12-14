@@ -20,6 +20,7 @@ export interface Chain {
 
 export interface Loop {
   curves: Curve[];
+  cover?: number;
 }
 
 export interface Rebar {
@@ -42,6 +43,7 @@ export interface RebarPath {
 
 export interface Construction {
   outer: Loop;
+  cover?: number;
 }
 
 export interface PointList {
@@ -56,6 +58,7 @@ export interface ClearanceTarget {
   geometry: Geometry;
   clearance: number;
   includeRebarRadius: boolean;
+  includeContourCover?: boolean;
 }
 
 export type Geometry =
@@ -124,6 +127,7 @@ export type GraphEdge = Edge;
 
 export interface PolygonContourData {
   vertices: Vec2[];
+  cover?: number;
 }
 
 export interface PolylineRebarData {
@@ -147,6 +151,7 @@ export interface Item {
   kind: 'construction' | 'guide' | 'rebar';
   name: string;
   color?: string;
+  diameter?: number;
   visible: boolean;
   simpleContour?: PolygonContourData;
   simpleRebar?: PolylineRebarData;
@@ -185,6 +190,7 @@ export interface EvalContext {
   items: Item[];
   results: Record<string, ItemResult>;
   construction?: Construction;
+  diameter: number;
   issue: (severity: Severity, code: string, message: string, nodeId?: string) => void;
 }
 

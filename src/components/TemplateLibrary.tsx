@@ -265,7 +265,9 @@ export function TemplateLibrary() {
                         <span className="template-group-badge">
                           {meta.group ? meta.group : '未分组'}
                         </span>
-                        <span>{paramCount} 个可调参数</span>
+                        <span>
+                          Ø{meta.diameter ?? 16} · {paramCount} 参数
+                        </span>
                       </div>
                     </div>
                   </button>
@@ -291,6 +293,7 @@ export function TemplateLibrary() {
                     style={{ background: selectedMeta.color ?? '#f97316' }}
                   />
                   <h3>{selectedMeta.name}</h3>
+                  <span className="template-group-badge">Ø{selectedMeta.diameter ?? 16}</span>
                   <span className="template-group-badge">
                     {selectedMeta.group ? selectedMeta.group : '未分组'}
                   </span>

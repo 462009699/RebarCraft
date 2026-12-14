@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { resolveItemDiameter } from '../engine';
 import { useAppStore } from '../store';
 
 export function LibrarySidebar() {
@@ -83,7 +84,8 @@ export function LibrarySidebar() {
                     {detailDirty ? ' *' : ''}
                   </span>
                   <span className="object-meta">
-                    {count} 根钢筋 · {activeDetail.graph.nodes.length} 节点
+                    Ø{resolveItemDiameter(activeDetail)} · {count} 根钢筋 ·{' '}
+                    {activeDetail.graph.nodes.length} 节点
                   </span>
                 </span>
                 <span className="object-badges">
@@ -126,7 +128,8 @@ export function LibrarySidebar() {
             <span className="object-main">
               <span className="object-name">{construction.name}</span>
               <span className="object-meta">
-                {construction.simpleContour?.vertices.length ?? 0} 个顶点 · 拖拽顶点调整
+                {construction.simpleContour?.vertices.length ?? 0} 顶点 · 保护层{' '}
+                {Math.round(construction.simpleContour?.cover ?? 40)}mm
               </span>
             </span>
           </div>

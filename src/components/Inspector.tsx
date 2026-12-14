@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GraphNode, GuideLineMode, Item, Vec2 } from '../model';
+import { resolveItemDiameter } from '../engine';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
 import {
   POINT_PICK_OPTIONS,
@@ -7,6 +8,7 @@ import {
   exprInputCount,
   getNodeDef,
   getNodeInputs,
+  resolveHitOffsetFlags,
 } from '../nodes';
 import { useAppStore } from '../store';
 
@@ -101,6 +103,7 @@ function SimpleContourInspector({ item }: { item: Item }) {
   const results = useAppStore((s) => s.results);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
   const updateSimpleContourVertices = useAppStore((s) => s.updateSimpleContourVertices);
+  const updateSimpleContourCover = useAppStore((s) => s.updateSimpleContourCover);
   const insertSimpleContourVertex = useAppStore((s) => s.insertSimpleContourVertex);
   const removeSimpleContourVertex = useAppStore((s) => s.removeSimpleContourVertex);
   const setSimpleContourPreset = useAppStore((s) => s.setSimpleContourPreset);
@@ -158,7 +161,38 @@ function SimpleContourInspector({ item }: { item: Item }) {
             onChange={(e) => updateItemMeta(item.id, { visible: e.target.checked })}
           />
         </div>
-        <div className="stat-grid">
+        <div className="param-row" style={{ marginTop: 6 }}>
+          <div className="param-label">
+            <span>保护层厚度</span>
+            <code>cover</code>
+          </div>
+          <div className="param-value">
+            <input
+              type="number"
+              min={0}
+              max={300}
+              step={5}
+              value={Math.max(0, Number(item.simpleContour?.cover ?? 40))}
+              onChange={(e) => updateSimpleContourCover(item.id, Number(e.target.value))}
+            />
+            <span>mm</span>
+          </div>
+        </div>
+        <div className="quick-chip-row">
+          {[30, 40, 50, 60].map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={`ghost-button compact-button ${
+                Math.round(Number(item.simpleContour?.cover ?? 40)) === c ? 'is-active' : ''
+              }`}
+              onClick={() => updateSimpleContourCover(item.id, c)}
+            >
+              {c} mm
+            </button>
+          ))}
+        </div>
+        <div className="stat-grid" style={{ marginTop: 8 }}>
           <Stat label="顶点数" value={`${verts.length}`} />
           <Stat label="状态" value={result?.valid ? '有效闭合' : '有错误'} />
         </div>
@@ -842,14 +876,51 @@ function ItemInspector({ item }: { item: Item }) {
           />
         </div>
         {item.kind === 'rebar' ? (
-          <div className="field row">
-            <label>颜色</label>
-            <input
-              type="color"
-              value={item.color ?? '#f97316'}
-              onChange={(e) => updateItemMeta(item.id, { color: e.target.value })}
-            />
-          </div>
+          <>
+            <div className="field row">
+              <label>颜色</label>
+              <input
+                type="color"
+                value={item.color ?? '#f97316'}
+                onChange={(e) => updateItemMeta(item.id, { color: e.target.value })}
+              />
+            </div>
+            <div className="param-row" style={{ marginTop: 6 }}>
+              <div className="param-label">
+                <span>钢筋直径</span>
+                <code>Ø{resolveItemDiameter(item)}</code>
+              </div>
+              <div className="param-value">
+                <input
+                  type="number"
+                  min={4}
+                  max={60}
+                  step={2}
+                  value={resolveItemDiameter(item)}
+                  onChange={(e) =>
+                    updateItemMeta(item.id, {
+                      diameter: Math.max(2, Number(e.target.value) || 16),
+                    })
+                  }
+                />
+                <span>mm</span>
+              </div>
+            </div>
+            <div className="quick-chip-row">
+              {[12, 16, 20, 25, 28, 32].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`ghost-button compact-button ${
+                    resolveItemDiameter(item) === d ? 'is-active' : ''
+                  }`}
+                  onClick={() => updateItemMeta(item.id, { diameter: d })}
+                >
+                  Ø{d}
+                </button>
+              ))}
+            </div>
+          </>
         ) : null}
         <div className="stat-grid">
           {item.kind === 'construction' ? (
@@ -1277,6 +1348,17 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
     ? exposedParamNodesFor(targetItem.graph.nodes, 'point')
     : [];
   const nodeIssues = (results[item.id]?.issues ?? []).filter((i) => i.nodeId === node.id);
+  const hitFlags = resolveHitOffsetFlags(node);
+  const itemDiameter = resolveItemDiameter(item);
+  const constructionItem = items.find((i) => i.kind === 'construction');
+  const contourCover = Math.max(
+    0,
+    Number(
+      (constructionItem ? results[constructionItem.id]?.construction?.cover : undefined) ??
+        constructionItem?.simpleContour?.cover ??
+        40,
+    ),
+  );
 
   return (
     <div className="inspector">
@@ -1648,7 +1730,7 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
                 updateNodeProps(item.id, node.id, { clearanceMode: e.target.value })
               }
             >
-              <option value="normal">垂直净距（点到目标垂距 = 退距）</option>
+              <option value="normal">垂直净距（点到目标垂距 = 总退距）</option>
               <option value="alongRay">沿射线回退（沿反方向退固定距离）</option>
             </select>
           </div>
@@ -1665,8 +1747,38 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               <option value="alongRay">顺射线滑移（与射线呈锐角）</option>
             </select>
           </div>
+          <div className="field row">
+            <label>自动含本筋半径（+{(itemDiameter / 2).toFixed(1)} mm）</label>
+            <input
+              type="checkbox"
+              checked={hitFlags.includeSelfRadius}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { includeSelfRadius: e.target.checked })
+              }
+            />
+          </div>
+          <div className="field row">
+            <label>自动含目标筋半径（命中钢筋时 +d目标/2）</label>
+            <input
+              type="checkbox"
+              checked={hitFlags.includeTargetRadius}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { includeTargetRadius: e.target.checked })
+              }
+            />
+          </div>
+          <div className="field row">
+            <label>自动含外轮廓保护层（+{contourCover} mm）</label>
+            <input
+              type="checkbox"
+              checked={hitFlags.includeContourCover}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { includeContourCover: e.target.checked })
+              }
+            />
+          </div>
           <div className="muted">
-            几何体端口支持多连，按退距后最近落点取首个命中；若不同目标净距不同，可先经过「净距目标」节点。
+            命中外轮廓时自动按「保护层 + 本筋半径 + 净距」退让；命中其他钢筋时自动按「目标筋半径 + 本筋半径 + 净距」退让。若不同目标需独立额外净距，可先经过「净距目标」节点。
           </div>
         </div>
       ) : null}
@@ -1675,7 +1787,7 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
         <div className="section">
           <div className="section-title">说明</div>
           <div className="muted">
-            为单个几何体指定独立净距后接入「沿向量投影」。勾选「含钢筋半径」时，命中钢筋会自动额外叠加被交钢筋半径（d/2）。
+            为单个几何体指定独立额外净距后接入「沿向量投影 / 直线段撞停 / 贴靠弯弧段」。也可按目标单独勾选「含目标筋半径」或「含保护层」。
           </div>
         </div>
       ) : null}
@@ -1742,6 +1854,36 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
                   <option value="left">转为目标切向 · 左转（面向目标向左）</option>
                   <option value="alongRay">转为目标切向 · 顺来向滑移</option>
                 </select>
+              </div>
+              <div className="field row">
+                <label>自动含本筋半径（+{(itemDiameter / 2).toFixed(1)} mm）</label>
+                <input
+                  type="checkbox"
+                  checked={hitFlags.includeSelfRadius}
+                  onChange={(e) =>
+                    updateNodeProps(item.id, node.id, { includeSelfRadius: e.target.checked })
+                  }
+                />
+              </div>
+              <div className="field row">
+                <label>自动含目标筋半径（命中钢筋时 +d目标/2）</label>
+                <input
+                  type="checkbox"
+                  checked={hitFlags.includeTargetRadius}
+                  onChange={(e) =>
+                    updateNodeProps(item.id, node.id, { includeTargetRadius: e.target.checked })
+                  }
+                />
+              </div>
+              <div className="field row">
+                <label>自动含外轮廓保护层（+{contourCover} mm）</label>
+                <input
+                  type="checkbox"
+                  checked={hitFlags.includeContourCover}
+                  onChange={(e) =>
+                    updateNodeProps(item.id, node.id, { includeContourCover: e.target.checked })
+                  }
+                />
               </div>
             </>
           ) : null}
@@ -2107,8 +2249,38 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               <option value="left">贴目标左转（面向目标向左）</option>
             </select>
           </div>
+          <div className="field row">
+            <label>自动含本筋半径（+{(itemDiameter / 2).toFixed(1)} mm）</label>
+            <input
+              type="checkbox"
+              checked={hitFlags.includeSelfRadius}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { includeSelfRadius: e.target.checked })
+              }
+            />
+          </div>
+          <div className="field row">
+            <label>自动含目标筋半径（命中钢筋时 +d目标/2）</label>
+            <input
+              type="checkbox"
+              checked={hitFlags.includeTargetRadius}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { includeTargetRadius: e.target.checked })
+              }
+            />
+          </div>
+          <div className="field row">
+            <label>自动含外轮廓保护层（+{contourCover} mm）</label>
+            <input
+              type="checkbox"
+              checked={hitFlags.includeContourCover}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { includeContourCover: e.target.checked })
+              }
+            />
+          </div>
           <div className="muted">
-            保证弯弧外缘顶点严格相切于目标钢筋或构造线（不会出现尖角撞停倒圆后的悬空问题）。贴靠平段填 0 为单圆弧贴顶（如 N4），填正数则先贴顶走平段再折离（如 N3/N5）。配合「净距目标」勾选「含钢筋半径」并勾选本节点「含本筋半径」，额外净距填 0 即可严格外缘相贴。
+            保证弯弧外缘顶点严格相切于目标钢筋或构造线。三项自动开关开启时，额外净距填 0 即可自动按外轮廓保护层或两侧钢筋半径严格贴靠。
           </div>
         </div>
       ) : null}
@@ -2338,6 +2510,7 @@ function CapBeamVirtualConstructionInspector({ item }: { item: Item }) {
             ['chamferWidth', '倒角宽度', p.chamferWidth],
             ['chamferHeight', '倒角高度', p.chamferHeight],
             ['width', '盖梁宽度', p.width],
+            ['cover', '保护层厚度', p.cover ?? 40],
           ] as const
         ).map(([key, label, val]) => (
           <div className="param-row" key={key}>
@@ -2348,8 +2521,8 @@ function CapBeamVirtualConstructionInspector({ item }: { item: Item }) {
             <div className="param-value">
               <input
                 type="number"
-                min={key.startsWith('chamfer') ? 0 : 100}
-                step={50}
+                min={key.startsWith('chamfer') || key === 'cover' ? 0 : 100}
+                step={key === 'cover' ? 5 : 50}
                 value={val}
                 onChange={(e) => updateCapBeamParams({ [key]: Number(e.target.value) })}
               />

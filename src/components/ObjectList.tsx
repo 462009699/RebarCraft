@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { resolveItemDiameter } from '../engine';
 import { useAppStore } from '../store';
 import type { Item } from '../model';
 
@@ -159,11 +160,13 @@ export function ObjectList() {
                   ? '参数化立面轮廓'
                   : '参数化截面轮廓'
                 : item.simpleContour
-                  ? `${item.simpleContour.vertices.length} 个顶点 · 闭合外轮廓`
+                  ? `${item.simpleContour.vertices.length} 顶点 · 保护层 ${Math.round(
+                      item.simpleContour.cover ?? 40,
+                    )}mm`
                   : '闭合外轮廓'
               : isGuide
                 ? guideMeta
-                : `${count ?? 0} 根钢筋`}
+                : `Ø${resolveItemDiameter(item)} · ${count ?? 0} 根钢筋`}
             {referenced ? ` · 被引用 ${referenced}` : ''}
           </span>
         </span>

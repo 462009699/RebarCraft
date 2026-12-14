@@ -220,7 +220,40 @@ function buildExprInputs(count: number): PortDef[] {
   }));
 }
 
+export function resolveHitOffsetFlags(node: GraphNode): {
+  includeSelfRadius: boolean;
+  includeTargetRadius: boolean;
+  includeContourCover: boolean;
+} {
+  const props = node.data?.props ?? {};
+  const values = node.data?.values ?? {};
+  const isTangentBend = node.data?.kind === 'seg.tangentBend';
+  const includeSelfRadius =
+    props.includeSelfRadius !== undefined
+      ? Boolean(props.includeSelfRadius)
+      : values.includeSelfRadius !== undefined
+        ? Boolean(values.includeSelfRadius)
+        : isTangentBend;
+  const includeTargetRadius = Boolean(props.includeTargetRadius ?? false);
+  const includeContourCover = Boolean(props.includeContourCover ?? false);
+  return { includeSelfRadius, includeTargetRadius, includeContourCover };
+}
+
 const NODE_LIST: NodeDef[] = [
+  {
+    kind: 'param.diameter',
+    label: '本筋直径',
+    category: '输入',
+    inputs: [],
+    outputs: [
+      { name: 'diameter', label: '直径 d', type: 'number' },
+      { name: 'radius', label: '半径 d/2', type: 'number' },
+    ],
+    evaluate: (_inputs, _node, ctx) => ({
+      diameter: ctx.diameter,
+      radius: ctx.diameter / 2,
+    }),
+  },
   {
     kind: 'param.number',
     label: '数值参数',
@@ -698,10 +731,20 @@ const NODE_LIST: NodeDef[] = [
     outputs: [
       { name: 'outer', label: '外轮廓', type: 'loop' },
       { name: 'construction', label: '构造线', type: 'construction' },
+      { name: 'cover', label: '保护层', type: 'number' },
     ],
     evaluate: (_inputs, _node, ctx) => {
       if (!ctx.construction) throw new NodeError('G06', '构造线尚未生成或无效');
-      return { outer: ctx.construction.outer, construction: ctx.construction };
+      const cover = Math.max(
+        0,
+        Number(ctx.construction.cover ?? ctx.construction.outer.cover ?? 40),
+      );
+      const outer: Loop = { ...ctx.construction.outer, cover };
+      return {
+        outer,
+        construction: { ...ctx.construction, outer, cover },
+        cover,
+      };
     },
   },
   {
@@ -880,21 +923,24 @@ const NODE_LIST: NodeDef[] = [
     category: '几何',
     inputs: [
       { name: 'geometry', label: '几何体', type: 'geometry' },
-      { name: 'clearance', label: '净距', type: 'number', default: 0 },
-      { name: 'includeRebarRadius', label: '含钢筋半径', type: 'boolean', default: false },
+      { name: 'clearance', label: '额外净距', type: 'number', default: 0 },
+      { name: 'includeRebarRadius', label: '含目标筋半径', type: 'boolean', default: false },
+      { name: 'includeContourCover', label: '含保护层', type: 'boolean', default: false },
     ],
     outputs: [{ name: 'geometry', label: '几何体', type: 'geometry' }],
     evaluate: (inputs) => {
       const geometry = inputs.geometry as Geometry | undefined;
       if (!geometry) throw new Error('缺少几何体输入');
-      const clearance = numberInput(inputs, 'clearance', '净距');
+      const clearance = numberInput(inputs, 'clearance', '额外净距');
       if (clearance < -1e-9) throw new Error('净距不能为负数');
       const includeRebarRadius = Boolean(inputs.includeRebarRadius);
+      const includeContourCover = Boolean(inputs.includeContourCover);
       const target: ClearanceTarget = {
         kind: 'clearanceTarget',
         geometry,
         clearance: Math.max(0, clearance),
         includeRebarRadius,
+        includeContourCover,
       };
       return { geometry: target };
     },
@@ -907,7 +953,7 @@ const NODE_LIST: NodeDef[] = [
       { name: 'point', label: '起点', type: 'point' },
       { name: 'vector', label: '方向', type: 'vector' },
       { name: 'geometry', label: '几何体', type: 'geometry', variadic: true },
-      { name: 'clearance', label: '退距', type: 'number', default: 0 },
+      { name: 'clearance', label: '净距/退距', type: 'number', default: 0 },
     ],
     outputs: [
       { name: 'point', label: '投影点', type: 'point' },
@@ -917,19 +963,26 @@ const NODE_LIST: NodeDef[] = [
     defaultProps: {
       clearanceMode: 'normal',
       tangentSide: 'right',
+      includeSelfRadius: true,
+      includeTargetRadius: true,
+      includeContourCover: true,
     },
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const origin = pointInput(inputs, 'point', '起点');
       const direction = vectorInput(inputs, 'vector', '方向');
       const targets = asList(inputs.geometry as Geometry | Geometry[] | undefined);
       if (!targets.length) throw new Error('缺少几何体输入');
-      const clearance = numberInput(inputs, 'clearance', '退距');
+      const clearance = numberInput(inputs, 'clearance', '净距/退距');
       const clearanceMode = (node.data.props?.clearanceMode ?? 'normal') as RayClearanceMode;
       const tangentSide = (node.data.props?.tangentSide ?? 'right') as RayTangentSide;
+      const flags = resolveHitOffsetFlags(node);
       const hit = rayProjectTargets(origin, direction, targets, {
         clearance,
         clearanceMode,
         tangentSide,
+        selfRadius: flags.includeSelfRadius ? ctx.diameter / 2 : 0,
+        includeTargetRebarRadius: flags.includeTargetRadius,
+        includeContourCover: flags.includeContourCover,
       });
       return {
         point: hit.point,
@@ -1060,13 +1113,12 @@ const NODE_LIST: NodeDef[] = [
     inputs: [
       { name: 'p0', label: '起点', type: 'point' },
       { name: 'p1', label: '终点', type: 'point' },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
     ],
     outputs: [{ name: 'rebar', label: '钢筋', type: 'rebar' }],
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const p0 = pointInput(inputs, 'p0', '起点');
       const p1 = pointInput(inputs, 'p1', '终点');
-      const diameter = numberInput(inputs, 'diameter', '直径');
+      const diameter = ctx.diameter;
       if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
       if (dist(p0, p1) < 1e-6) throw new Error('钢筋长度为零');
       const rebar: Rebar = {
@@ -1086,11 +1138,10 @@ const NODE_LIST: NodeDef[] = [
       { name: 'p0', label: '起点', type: 'point' },
       { name: 'p1', label: '弧上点', type: 'point' },
       { name: 'p2', label: '终点', type: 'point' },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
     ],
     outputs: [{ name: 'rebar', label: '钢筋', type: 'rebar' }],
-    evaluate: (inputs, node) => {
-      const diameter = numberInput(inputs, 'diameter', '直径');
+    evaluate: (inputs, node, ctx) => {
+      const diameter = ctx.diameter;
       if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
       const arc = arcFrom3Points(
         pointInput(inputs, 'p0', '起点'),
@@ -1112,14 +1163,13 @@ const NODE_LIST: NodeDef[] = [
     category: '钢筋',
     inputs: [
       { name: 'path', label: '路径', type: 'chain' },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
       { name: 'closed', label: '闭合', type: 'boolean', default: false },
     ],
     outputs: [{ name: 'rebar', label: '钢筋', type: 'rebar' }],
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const path = inputs.path as Chain | Loop | undefined;
       if (!path || !Array.isArray((path as any).curves)) throw new Error('缺少路径输入');
-      const diameter = numberInput(inputs, 'diameter', '直径');
+      const diameter = ctx.diameter;
       if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
       const pathClosed = Boolean((path as any).closed);
       const closed = pathClosed || Boolean(inputs.closed);
@@ -1191,13 +1241,12 @@ const NODE_LIST: NodeDef[] = [
     inputs: [
       { name: 'xs', label: 'X 坐标组', type: 'numberList' },
       { name: 'contour', label: '轮廓', type: 'loop' },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
     ],
     outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const xs = numberListInput(inputs, 'xs', 'X 坐标组');
       const contour = loopInput(inputs, 'contour', '轮廓');
-      const diameter = numberInput(inputs, 'diameter', '直径');
+      const diameter = ctx.diameter;
       if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
       const rebars: Rebar[] = [];
       for (const x of xs) {
@@ -1220,13 +1269,12 @@ const NODE_LIST: NodeDef[] = [
     inputs: [
       { name: 'ys', label: 'Y 坐标组', type: 'numberList' },
       { name: 'contour', label: '轮廓', type: 'loop' },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
     ],
     outputs: [{ name: 'rebars', label: '钢筋列表', type: 'rebarList' }],
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const ys = numberListInput(inputs, 'ys', 'Y 坐标组');
       const contour = loopInput(inputs, 'contour', '轮廓');
-      const diameter = numberInput(inputs, 'diameter', '直径');
+      const diameter = ctx.diameter;
       if (diameter <= 0) throw new Error('钢筋直径必须大于 0');
       const rebars: Rebar[] = [];
       for (const y of ys) {
@@ -1274,7 +1322,6 @@ const NODE_LIST: NodeDef[] = [
     inputs: [
       { name: 'origin', label: '起点', type: 'point', default: { x: 0, y: 0 } },
       { name: 'angle', label: '起始角(°)', type: 'number', default: 0 },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
       { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
     ],
     getInputs: (node) => {
@@ -1286,7 +1333,6 @@ const NODE_LIST: NodeDef[] = [
       return [
         { name: 'origin', label: '起点', type: 'point', default: { x: 0, y: 0 } },
         dirPort,
-        { name: 'diameter', label: '直径', type: 'number', default: 16 },
         { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
       ];
     },
@@ -1295,9 +1341,9 @@ const NODE_LIST: NodeDef[] = [
       { name: 'endPoint', label: '末端点', type: 'point' },
     ],
     defaultProps: { dirMode: 'angle' },
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const origin = pointInput(inputs, 'origin', '起点');
-      const diameter = numberInput(inputs, 'diameter', '直径');
+      const diameter = ctx.diameter;
       const bendRadius = numberInput(inputs, 'bendRadius', '弯弧半径');
       const dirMode = String(node.data.props?.dirMode ?? 'angle');
       const path =
@@ -1337,8 +1383,7 @@ const NODE_LIST: NodeDef[] = [
           ...base,
           { name: 'turnAngle', label: '转角(°)', type: 'number', default: 0 },
           { name: 'geometry', label: '目标几何', type: 'geometry', variadic: true },
-          { name: 'clearance', label: '退距', type: 'number', default: 40 },
-          { name: 'includeSelfRadius', label: '含本筋半径', type: 'boolean', default: false },
+          { name: 'clearance', label: '净距/退距', type: 'number', default: 0 },
         ];
       }
       if (mode === 'alignX') {
@@ -1365,7 +1410,14 @@ const NODE_LIST: NodeDef[] = [
       { name: 'path', label: '路径', type: 'rebarPath' },
       { name: 'endPoint', label: '末端点', type: 'point' },
     ],
-    defaultProps: { mode: 'length', clearanceMode: 'normal', afterHitTangent: 'keep' },
+    defaultProps: {
+      mode: 'length',
+      clearanceMode: 'normal',
+      afterHitTangent: 'keep',
+      includeSelfRadius: true,
+      includeTargetRadius: true,
+      includeContourCover: true,
+    },
     evaluate: (inputs, node) => {
       const path = rebarPathInput(inputs, 'path', '路径');
       const mode = String(node.data.props?.mode ?? 'length') as StraightMode;
@@ -1373,14 +1425,17 @@ const NODE_LIST: NodeDef[] = [
       const afterHitTangent = String(
         node.data.props?.afterHitTangent ?? 'keep',
       ) as AfterHitTangentMode;
+      const flags = mode === 'hit' ? resolveHitOffsetFlags(node) : undefined;
       const next = appendStraightSegment(path, {
         mode,
         turnAngle: mode === 'toPoint' ? 0 : numberInput(inputs, 'turnAngle', '转角'),
         length: mode === 'length' ? numberInput(inputs, 'length', '长度') : undefined,
         target: mode === 'toPoint' ? pointInput(inputs, 'target', '目标点') : undefined,
         geometry: mode === 'hit' ? asList(inputs.geometry as Geometry | Geometry[] | undefined) : undefined,
-        clearance: mode === 'hit' ? numberInput(inputs, 'clearance', '退距') : undefined,
-        includeSelfRadius: mode === 'hit' ? Boolean(inputs.includeSelfRadius) : undefined,
+        clearance: mode === 'hit' ? numberInput(inputs, 'clearance', '净距/退距') : undefined,
+        includeSelfRadius: flags?.includeSelfRadius,
+        includeTargetRadius: flags?.includeTargetRadius,
+        includeContourCover: flags?.includeContourCover,
         clearanceMode,
         afterHitTangent,
         targetX: mode === 'alignX' ? numberInput(inputs, 'targetX', '目标 X') : undefined,
@@ -1580,7 +1635,6 @@ const NODE_LIST: NodeDef[] = [
     inputs: [
       { name: 'contour', label: '轮廓', type: 'loop' },
       { name: 'cover', label: '保护层', type: 'number', default: 40 },
-      { name: 'diameter', label: '直径', type: 'number', default: 12 },
       { name: 'bendRadius', label: '弯折圆角', type: 'number', default: 30 },
       { name: 'hookLength', label: '弯钩/脚长', type: 'number', default: 75 },
       { name: 'cornerIndex', label: '接头索引', type: 'number', default: 0 },
@@ -1590,7 +1644,6 @@ const NODE_LIST: NodeDef[] = [
       const base: PortDef[] = [
         { name: 'contour', label: '轮廓', type: 'loop' },
         { name: 'cover', label: '保护层', type: 'number', default: 40 },
-        { name: 'diameter', label: '直径', type: 'number', default: 12 },
         { name: 'bendRadius', label: '弯折圆角', type: 'number', default: 30 },
       ];
       if (jointType === 'closed') return base;
@@ -1610,10 +1663,10 @@ const NODE_LIST: NodeDef[] = [
       { name: 'path', label: '路径', type: 'rebarPath' },
     ],
     defaultProps: { jointType: 'hook135' },
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const contour = loopInput(inputs, 'contour', '轮廓');
       const cover = numberInput(inputs, 'cover', '保护层');
-      const diameter = numberInput(inputs, 'diameter', '直径');
+      const diameter = ctx.diameter;
       const bendRadius = numberInput(inputs, 'bendRadius', '弯折圆角');
       const jointType = String(node.data.props?.jointType ?? 'hook135') as StirrupJointType;
       const hookLength =
@@ -1641,7 +1694,6 @@ const NODE_LIST: NodeDef[] = [
       { name: 'cover', label: '保护层', type: 'number', default: 40 },
       { name: 'edgeIndex', label: '边索引', type: 'number', default: 0 },
       { name: 'startOffset', label: '距起端距离', type: 'number', default: 0 },
-      { name: 'diameter', label: '直径', type: 'number', default: 16 },
       { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
     ],
     getInputs: (node) => {
@@ -1656,7 +1708,6 @@ const NODE_LIST: NodeDef[] = [
           type: 'number',
           default: 0,
         },
-        { name: 'diameter', label: '直径', type: 'number', default: 16 },
         { name: 'bendRadius', label: '弯弧半径', type: 'number', default: 40 },
       ];
     },
@@ -1666,7 +1717,7 @@ const NODE_LIST: NodeDef[] = [
       { name: 'tangent', label: '切向', type: 'vector' },
     ],
     defaultProps: { direction: 'ccw', offsetMode: 'distance' },
-    evaluate: (inputs, node) => {
+    evaluate: (inputs, node, ctx) => {
       const contour = loopInput(inputs, 'contour', '轮廓');
       const direction = String(node.data.props?.direction ?? 'ccw') as EdgeDirection;
       const offsetMode = String(node.data.props?.offsetMode ?? 'distance') as EdgeOffsetMode;
@@ -1677,7 +1728,7 @@ const NODE_LIST: NodeDef[] = [
         direction,
         offsetMode,
         startOffset: numberInput(inputs, 'startOffset', offsetMode === 'ratio' ? '起笔比例' : '距起端距离'),
-        diameter: numberInput(inputs, 'diameter', '直径'),
+        diameter: ctx.diameter,
         bendRadius: numberInput(inputs, 'bendRadius', '弯弧半径'),
       });
     },
@@ -1865,7 +1916,6 @@ const NODE_LIST: NodeDef[] = [
       { name: 'geometry', label: '目标几何', type: 'geometry', variadic: true },
       { name: 'turnAngle', label: '来向转角(°)', type: 'number', default: 0 },
       { name: 'clearance', label: '额外净距', type: 'number', default: 0 },
-      { name: 'includeSelfRadius', label: '含本筋半径', type: 'boolean', default: true },
       { name: 'bendRadius', label: '弯弧半径(0=继承)', type: 'number', default: 0 },
       { name: 'contactLength', label: '贴靠平段长', type: 'number', default: 0 },
     ],
@@ -1876,7 +1926,6 @@ const NODE_LIST: NodeDef[] = [
         { name: 'geometry', label: '目标几何', type: 'geometry', variadic: true },
         { name: 'turnAngle', label: '来向转角(°)', type: 'number', default: 0 },
         { name: 'clearance', label: '额外净距', type: 'number', default: 0 },
-        { name: 'includeSelfRadius', label: '含本筋半径', type: 'boolean', default: true },
         { name: 'bendRadius', label: '弯弧半径(0=继承)', type: 'number', default: 0 },
         { name: 'contactLength', label: '贴靠平段长', type: 'number', default: 0 },
       ];
@@ -1890,17 +1939,26 @@ const NODE_LIST: NodeDef[] = [
       { name: 'touchPoint', label: '贴靠点', type: 'point' },
       { name: 'endPoint', label: '末端点', type: 'point' },
     ],
-    defaultProps: { exitMode: 'symmetric', tangentSide: 'alongRay' },
+    defaultProps: {
+      exitMode: 'symmetric',
+      tangentSide: 'alongRay',
+      includeSelfRadius: true,
+      includeTargetRadius: true,
+      includeContourCover: true,
+    },
     evaluate: (inputs, node) => {
       const path = rebarPathInput(inputs, 'path', '路径');
       const geometry = asList(inputs.geometry as Geometry | Geometry[] | undefined);
       const exitMode = String(node.data.props?.exitMode ?? 'symmetric') as TangentBendExitMode;
       const tangentSide = String(node.data.props?.tangentSide ?? 'alongRay') as RayTangentSide;
+      const flags = resolveHitOffsetFlags(node);
       return appendTangentBendSegment(path, {
         geometry,
         turnAngle: numberInput(inputs, 'turnAngle', '来向转角'),
         clearance: numberInput(inputs, 'clearance', '额外净距'),
-        includeSelfRadius: Boolean(inputs.includeSelfRadius),
+        includeSelfRadius: flags.includeSelfRadius,
+        includeTargetRadius: flags.includeTargetRadius,
+        includeContourCover: flags.includeContourCover,
         bendRadius: numberInput(inputs, 'bendRadius', '弯弧半径'),
         contactLength: numberInput(inputs, 'contactLength', '贴靠平段长'),
         exitMode,
@@ -1936,6 +1994,7 @@ const NODE_LIST: NodeDef[] = [
       const source = rebarListInput(inputs, 'rebars', '钢筋', node.id);
       const rebars = source.map((r, i) => ({
         ...r,
+        diameter: ctx.diameter,
         id: `${ctx.item.id}:${node.id}:${i}`,
         index: i,
         sourceNodeId: r.sourceNodeId ?? node.id,

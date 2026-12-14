@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
 import { Handle, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { resolveItemDiameter } from '../engine';
 import {
   POINT_PICK_OPTIONS,
   exposedParamNodesFor,
   exprInputCount,
   getNodeDef,
   getNodeInputs,
+  resolveHitOffsetFlags,
 } from '../nodes';
 import type { GraphNode, PortDef } from '../model';
 import { useAppStore } from '../store';
@@ -21,13 +23,14 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
 
   // React Flow 在 effect 中才把 nodes 同步进内部 store，节点卡片拿到的 data 会滞后一帧。
   // 输入框若读取 data，输入时会先渲染旧值再回写，导致光标跳到末尾，因此这里直接取 store 最新节点。
-  const liveNode = items
-    .find((item) => item.id === data.itemId)
-    ?.graph.nodes.find((n) => n.id === id);
+  const ownerItem = items.find((item) => item.id === data.itemId);
+  const liveNode = ownerItem?.graph.nodes.find((n) => n.id === id);
   const props = liveNode?.data.props ?? data.props;
   const values = liveNode?.data.values ?? data.values;
 
   const nodeProxy = { id, position: { x: 0, y: 0 }, data: { ...data, props, values } } as GraphNode;
+  const hitFlags = resolveHitOffsetFlags(nodeProxy);
+  const ownerDiameter = ownerItem ? resolveItemDiameter(ownerItem) : 16;
   const inputPorts = def ? getNodeInputs(def, nodeProxy) : [];
   const inputPortKey = inputPorts.map((p) => p.name).join(',');
 
@@ -108,6 +111,48 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
     return null;
   };
 
+  const renderHitOffsetChips = () => (
+    <div className="node-offset-chips" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className={`nodrag node-offset-chip ${hitFlags.includeSelfRadius ? 'is-active' : ''}`}
+        title={`命中目标时自动叠加本筋半径（+${(ownerDiameter / 2).toFixed(1)} mm）`}
+        onClick={(e) => {
+          e.stopPropagation();
+          updateNodeProps(data.itemId, id, { includeSelfRadius: !hitFlags.includeSelfRadius });
+        }}
+      >
+        本筋d/2
+      </button>
+      <button
+        type="button"
+        className={`nodrag node-offset-chip ${hitFlags.includeTargetRadius ? 'is-active' : ''}`}
+        title="命中其他钢筋时自动叠加目标钢筋半径（+d目标/2）"
+        onClick={(e) => {
+          e.stopPropagation();
+          updateNodeProps(data.itemId, id, {
+            includeTargetRadius: !hitFlags.includeTargetRadius,
+          });
+        }}
+      >
+        目标d/2
+      </button>
+      <button
+        type="button"
+        className={`nodrag node-offset-chip ${hitFlags.includeContourCover ? 'is-active' : ''}`}
+        title="命中外轮廓时自动叠加保护层厚度"
+        onClick={(e) => {
+          e.stopPropagation();
+          updateNodeProps(data.itemId, id, {
+            includeContourCover: !hitFlags.includeContourCover,
+          });
+        }}
+      >
+        保护层
+      </button>
+    </div>
+  );
+
   return (
     <div className={`node-card category-${def.category} ${selected ? 'is-selected' : ''}`}>
       <div className="node-head">
@@ -145,6 +190,12 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
           </div>
         ))}
       </div>
+
+      {data.kind === 'param.diameter' ? (
+        <div className="node-extra node-ref">
+          大样直径 Ø{ownerDiameter} · 半径 {(ownerDiameter / 2).toFixed(1)} mm
+        </div>
+      ) : null}
 
       {data.kind === 'param.number' ? (
         <div className="node-extra">
@@ -358,6 +409,7 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
               <option value="alongRay">顺射线滑移</option>
             </select>
           </div>
+          {renderHitOffsetChips()}
         </div>
       ) : null}
 
@@ -431,6 +483,7 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
                   <option value="alongRay">顺来向滑移</option>
                 </select>
               </div>
+              {renderHitOffsetChips()}
             </>
           ) : null}
         </div>
@@ -825,6 +878,7 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
               <option value="left">贴目标左转</option>
             </select>
           </div>
+          {renderHitOffsetChips()}
         </div>
       ) : null}
 

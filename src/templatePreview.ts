@@ -40,6 +40,7 @@ const DERIVED_CONTOUR_KEYS = new Set([
   'cap_length',
   'cap_height',
   'cap_width',
+  'cover',
   'section_height',
   'section_bottom',
 ]);
@@ -75,6 +76,7 @@ function makeDerivedParamNode(
 export function buildSimpleContourParamNodes(
   vertices: Vec2[],
   existingNodes: GraphNode[] = [],
+  cover?: number,
 ): GraphNode[] {
   const box = (vertices.length ? bboxOfPoints(vertices) : null) ?? {
     minX: 0,
@@ -88,13 +90,27 @@ export function buildSimpleContourParamNodes(
     (n) => n.data?.kind === 'param.number' && n.data?.props?.key === 'cap_width',
   );
   const capWidth = existingWidthNode ? Number(existingWidthNode.data.props.value ?? 2400) : 2400;
+  const existingCoverNode = existingNodes.find(
+    (n) => n.data?.kind === 'param.number' && n.data?.props?.key === 'cover',
+  );
+  const resolvedCover = Math.max(
+    0,
+    Number(
+      cover !== undefined
+        ? cover
+        : existingCoverNode
+          ? existingCoverNode.data.props.value ?? 40
+          : 40,
+    ),
+  );
 
   const derived: GraphNode[] = [
     makeDerivedParamNode('cap_length', '轮廓宽度', width, 60),
     makeDerivedParamNode('cap_height', '轮廓高度', height, 170),
     makeDerivedParamNode('cap_width', '截面宽度', capWidth, 280),
-    makeDerivedParamNode('section_height', '当前截面高度', height, 390),
-    makeDerivedParamNode('section_bottom', '底标高', box.minY, 500),
+    makeDerivedParamNode('cover', '保护层厚度', resolvedCover, 390),
+    makeDerivedParamNode('section_height', '当前截面高度', height, 500),
+    makeDerivedParamNode('section_bottom', '底标高', box.minY, 610),
   ];
 
   const preserved = existingNodes.filter(

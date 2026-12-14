@@ -268,6 +268,18 @@ function validateRebars(
   if (duplicate) add('warning', 'R06', '存在重复/完全重叠的钢筋');
 }
 
+export function resolveItemDiameter(item: Item): number {
+  const explicit = Number(item.diameter);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  const simpleD = Number(item.simpleRebar?.diameter);
+  if (Number.isFinite(simpleD) && simpleD > 0) return simpleD;
+  for (const n of item.graph?.nodes ?? []) {
+    const d = Number(n.data?.values?.diameter);
+    if (Number.isFinite(d) && d > 0) return d;
+  }
+  return 16;
+}
+
 function evaluateItem(
   item: Item,
   items: Item[],
@@ -315,8 +327,10 @@ function evaluateItem(
       p1: { x: verts[(i + 1) % verts.length].x, y: verts[(i + 1) % verts.length].y },
     }));
     const rawLoop: Loop = { curves };
-    const outer = Math.abs(loopArea(rawLoop)) > 1e-6 ? normalizeLoop(rawLoop) : rawLoop;
-    const c: Construction = { outer };
+    const normalized = Math.abs(loopArea(rawLoop)) > 1e-6 ? normalizeLoop(rawLoop) : rawLoop;
+    const cover = Math.max(0, Number(item.simpleContour.cover ?? 40));
+    const outer: Loop = { ...normalized, cover };
+    const c: Construction = { outer, cover };
     validateConstruction(c, item.id, add);
     const hasError = issues.some((i) => i.severity === 'error');
     return {
@@ -422,7 +436,7 @@ function evaluateItem(
     const rebar: Rebar = {
       id: `${item.id}:0`,
       chain: { curves, closed: isClosed },
-      diameter: Number(diameter) || 16,
+      diameter: resolveItemDiameter(item),
       index: 0,
     };
     if (!(rebar.diameter > 0)) {
@@ -451,11 +465,13 @@ function evaluateItem(
     };
   }
 
+  const itemDiameter = resolveItemDiameter(item);
   const ctx: EvalContext = {
     item,
     items,
     results,
     construction,
+    diameter: itemDiameter,
     issue: add,
   };
 
@@ -519,11 +535,19 @@ export function evaluateAll(
           rebarId,
         });
       };
-      validateConstruction(overrideConstruction, construction.id, add);
+      const cover = Math.max(
+        0,
+        Number(overrideConstruction.cover ?? overrideConstruction.outer.cover ?? 40),
+      );
+      const syncedOverride: Construction = {
+        outer: { ...overrideConstruction.outer, cover },
+        cover,
+      };
+      validateConstruction(syncedOverride, construction.id, add);
       const hasError = issues.some((i) => i.severity === 'error');
       results[construction.id] = {
         itemId: construction.id,
-        construction: overrideConstruction,
+        construction: syncedOverride,
         issues,
         valid: !hasError,
         evaluated: true,

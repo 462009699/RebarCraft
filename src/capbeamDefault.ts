@@ -72,7 +72,6 @@ function createTopBarGroup(id: string): Item {
   const nLen = 'ref_len';
   const nH = 'ref_h';
   const nCov = 'p_cov';
-  const nDia = 'p_dia';
   const nX0 = 'e_x0';
   const nX1 = 'e_x1';
   const nY = 'e_y';
@@ -86,19 +85,19 @@ function createTopBarGroup(id: string): Item {
     kind: 'rebar',
     name: 'N1 顶层通长筋',
     color: '#22c55e',
+    diameter: 25,
     visible: true,
     graph: {
       nodes: [
         makeNode(nLen, id, 'ref.param', 40, 40, { label: '盖梁长度', targetItemId: 'construction', paramKey: 'cap_length' }),
         makeNode(nH, id, 'ref.param', 40, 180, { label: '盖梁高度', targetItemId: 'construction', paramKey: 'cap_height' }),
         makeNode(nCov, id, 'param.number', 40, 320, { key: 'top_cover', label: '保护层中心距', value: 65, unit: 'mm', min: 15, max: 300, step: 5, exposed: true }),
-        makeNode(nDia, id, 'param.number', 40, 460, { key: 'top_dia', label: '钢筋直径', value: 25, unit: 'mm', min: 6, max: 50, step: 1, exposed: true }),
         makeNode(nX0, id, 'math.expr', 310, 20, { expression: 'a', inputCount: 1 }),
         makeNode(nX1, id, 'math.expr', 310, 140, { expression: 'a - b', inputCount: 2 }),
         makeNode(nY, id, 'math.expr', 310, 270, { expression: 'a - b', inputCount: 2 }),
         makeNode(nP0, id, 'point.xy', 580, 70),
         makeNode(nP1, id, 'point.xy', 580, 230),
-        makeNode(nBar, id, 'rebar.line', 840, 150, {}, { diameter: 25 }),
+        makeNode(nBar, id, 'rebar.line', 840, 150),
         makeNode(nOut, id, 'output.rebar', 1090, 150),
       ],
       edges: [
@@ -113,7 +112,6 @@ function createTopBarGroup(id: string): Item {
         makeEdge(nY, 'result', nP1, 'y'),
         makeEdge(nP0, 'point', nBar, 'p0'),
         makeEdge(nP1, 'point', nBar, 'p1'),
-        makeEdge(nDia, 'value', nBar, 'diameter'),
         makeEdge(nBar, 'rebar', nOut, 'rebars'),
       ],
     },
@@ -126,7 +124,6 @@ function createBottomBarGroup(id: string): Item {
   const nCw = 'ref_cw';
   const nCh = 'ref_ch';
   const nCov = 'p_cov';
-  const nDia = 'p_dia';
   const nX0 = 'e_x0';
   const nY0 = 'e_y0';
   const nX1 = 'e_x1';
@@ -147,6 +144,7 @@ function createBottomBarGroup(id: string): Item {
     kind: 'rebar',
     name: 'N2 底层弯折主筋',
     color: '#16a34a',
+    diameter: 25,
     visible: true,
     graph: {
       nodes: [
@@ -154,7 +152,6 @@ function createBottomBarGroup(id: string): Item {
         makeNode(nCw, id, 'ref.param', 20, 150, { label: '倒角宽度', targetItemId: 'construction', paramKey: 'cap_chamfer_w' }),
         makeNode(nCh, id, 'ref.param', 20, 280, { label: '倒角高度', targetItemId: 'construction', paramKey: 'cap_chamfer_h' }),
         makeNode(nCov, id, 'param.number', 20, 410, { key: 'bot_cover', label: '底保护层中心距', value: 75, unit: 'mm', min: 20, max: 300, step: 5, exposed: true }),
-        makeNode(nDia, id, 'param.number', 20, 540, { key: 'bot_dia', label: '钢筋直径', value: 25, unit: 'mm', min: 6, max: 50, step: 1, exposed: true }),
 
         makeNode(nX0, id, 'math.expr', 280, 20, { expression: '70', inputCount: 1 }),
         makeNode(nY0, id, 'math.expr', 280, 140, { expression: 'b * (1 - min(70, a) / max(a, 1)) + c * hypot(max(a, 1), b) / max(a, 1)', inputCount: 3 }),
@@ -167,7 +164,7 @@ function createBottomBarGroup(id: string): Item {
         makeNode(nP2, id, 'point.xy', 790, 280),
         makeNode(nP3, id, 'point.xy', 790, 410),
 
-        makeNode(nStart, id, 'seg.start', 1040, 120, { dirMode: 'angle' }, { angle: 0, diameter: 25, bendRadius: 65 }),
+        makeNode(nStart, id, 'seg.start', 1040, 120, { dirMode: 'angle' }, { angle: 0, bendRadius: 65 }),
         makeNode(nS1, id, 'seg.straight', 1290, 120, { mode: 'toPoint' }),
         makeNode(nS2, id, 'seg.straight', 1540, 120, { mode: 'toPoint' }),
         makeNode(nS3, id, 'seg.straight', 1790, 120, { mode: 'toPoint' }),
@@ -196,7 +193,6 @@ function createBottomBarGroup(id: string): Item {
         makeEdge(nY0, 'result', nP3, 'y'),
 
         makeEdge(nP0, 'point', nStart, 'origin'),
-        makeEdge(nDia, 'value', nStart, 'diameter'),
         makeEdge(nStart, 'path', nS1, 'path'),
         makeEdge(nP1, 'point', nS1, 'target'),
         makeEdge(nS1, 'path', nS2, 'path'),
@@ -215,7 +211,6 @@ function createBentUpBarGroup(id: string): Item {
   const nH = 'ref_h';
   const nCw = 'ref_cw';
   const nCh = 'ref_ch';
-  const nDia = 'p_dia';
   const nHalf = 'e_half';
   const nX0 = 'e_x0';
   const nY0 = 'e_y0';
@@ -241,6 +236,7 @@ function createBentUpBarGroup(id: string): Item {
     kind: 'rebar',
     name: 'N3 对称弯起筋',
     color: '#4ade80',
+    diameter: 22,
     visible: true,
     graph: {
       nodes: [
@@ -248,7 +244,6 @@ function createBentUpBarGroup(id: string): Item {
         makeNode(nH, id, 'ref.param', 20, 150, { label: '盖梁高度', targetItemId: 'construction', paramKey: 'cap_height' }),
         makeNode(nCw, id, 'ref.param', 20, 280, { label: '倒角宽度', targetItemId: 'construction', paramKey: 'cap_chamfer_w' }),
         makeNode(nCh, id, 'ref.param', 20, 410, { label: '倒角高度', targetItemId: 'construction', paramKey: 'cap_chamfer_h' }),
-        makeNode(nDia, id, 'param.number', 20, 540, { key: 'bent_dia', label: '弯起筋直径', value: 22, unit: 'mm', min: 6, max: 50, step: 1, exposed: true }),
 
         makeNode(nHalf, id, 'math.expr', 280, 20, { expression: 'a * 0.5', inputCount: 1 }),
         makeNode(nX0, id, 'math.expr', 280, 130, { expression: 'max(b + 120, a * 0.12)', inputCount: 2 }),
@@ -264,7 +259,7 @@ function createBentUpBarGroup(id: string): Item {
         makeNode(nP3, id, 'point.xy', 790, 380, {}, { y: 130 }),
         makeNode(nP4, id, 'point.xy', 790, 500, {}, { y: 130 }),
 
-        makeNode(nStart, id, 'seg.start', 1050, 140, { dirMode: 'angle' }, { angle: 45, diameter: 22, bendRadius: 80 }),
+        makeNode(nStart, id, 'seg.start', 1050, 140, { dirMode: 'angle' }, { angle: 45, bendRadius: 80 }),
         makeNode(nS1, id, 'seg.straight', 1290, 140, { mode: 'toPoint' }),
         makeNode(nS2, id, 'seg.straight', 1530, 140, { mode: 'toPoint' }),
         makeNode(nS3, id, 'seg.straight', 1770, 140, { mode: 'toPoint' }),
@@ -297,7 +292,6 @@ function createBentUpBarGroup(id: string): Item {
         makeEdge(nHalf, 'result', nP4, 'x'),
 
         makeEdge(nP0, 'point', nStart, 'origin'),
-        makeEdge(nDia, 'value', nStart, 'diameter'),
         makeEdge(nStart, 'path', nS1, 'path'),
         makeEdge(nP1, 'point', nS1, 'target'),
         makeEdge(nS1, 'path', nS2, 'path'),
@@ -321,6 +315,7 @@ function createSideFrameGroup(id: string): Item {
     kind: 'rebar',
     name: '侧面构造环筋',
     color: '#38bdf8',
+    diameter: 16,
     visible: true,
     graph: {
       nodes: [
@@ -335,25 +330,14 @@ function createSideFrameGroup(id: string): Item {
           step: 5,
           exposed: true,
         }),
-        makeNode('p_dia', id, 'param.number', 60, 420, {
-          key: 'side_dia',
-          label: '钢筋直径',
-          value: 16,
-          unit: 'mm',
-          min: 6,
-          max: 40,
-          step: 1,
-          exposed: true,
-        }),
         makeNode('off', id, 'contour.offset', 360, 140, {}, { distance: 75 }),
-        makeNode('chain', id, 'rebar.chain', 660, 160, {}, { diameter: 16, closed: true }),
+        makeNode('chain', id, 'rebar.chain', 660, 160, {}, { closed: true }),
         makeNode('out', id, 'output.rebar', 960, 160),
       ],
       edges: [
         makeEdge('ref_c', 'outer', 'off', 'contour'),
         makeEdge('p_cov', 'value', 'off', 'distance'),
         makeEdge('off', 'loop', 'chain', 'path'),
-        makeEdge('p_dia', 'value', 'chain', 'diameter'),
         makeEdge('chain', 'rebar', 'out', 'rebars'),
       ],
     },
@@ -367,6 +351,7 @@ function createOuterStirrupGroup(id: string): Item {
     kind: 'rebar',
     name: '外闭合箍筋',
     color: '#f97316',
+    diameter: 12,
     visible: true,
     graph: {
       nodes: [
@@ -381,19 +366,8 @@ function createOuterStirrupGroup(id: string): Item {
           step: 5,
           exposed: true,
         }),
-        makeNode('p_dia', id, 'param.number', 60, 390, {
-          key: 'st_dia',
-          label: '箍筋直径',
-          value: 12,
-          unit: 'mm',
-          min: 6,
-          max: 32,
-          step: 1,
-          exposed: true,
-        }),
         makeNode('stirrup', id, 'seg.stirrup', 390, 150, { jointType: 'hook135' }, {
           cover: 45,
-          diameter: 12,
           bendRadius: 30,
           hookLength: 80,
           cornerIndex: 2,
@@ -403,7 +377,6 @@ function createOuterStirrupGroup(id: string): Item {
       edges: [
         makeEdge('ref_c', 'outer', 'stirrup', 'contour'),
         makeEdge('p_cov', 'value', 'stirrup', 'cover'),
-        makeEdge('p_dia', 'value', 'stirrup', 'diameter'),
         makeEdge('stirrup', 'rebar', 'out', 'rebars'),
       ],
     },
@@ -417,6 +390,7 @@ function createInnerStirrupGroup(id: string): Item {
     kind: 'rebar',
     name: '内肢闭合箍筋',
     color: '#eab308',
+    diameter: 12,
     visible: true,
     graph: {
       nodes: [
@@ -443,7 +417,6 @@ function createInnerStirrupGroup(id: string): Item {
         makeNode('rect', id, 'contour.rect', 800, 140),
         makeNode('stirrup', id, 'seg.stirrup', 1070, 140, { jointType: 'hook135' }, {
           cover: 58,
-          diameter: 12,
           bendRadius: 30,
           hookLength: 75,
           cornerIndex: 2,
@@ -479,6 +452,7 @@ export function createStarterSkeleton(index: number, color: string): CapBeamEnti
     kind: 'rebar',
     name: '主筋 1',
     color,
+    diameter: 20,
     visible: true,
     graph: {
       nodes: [
@@ -489,7 +463,7 @@ export function createStarterSkeleton(index: number, color: string): CapBeamEnti
         makeNode('e_y', gId, 'math.expr', 310, 280, { expression: 'a - 80', inputCount: 1 }),
         makeNode('p0', gId, 'point.xy', 560, 80),
         makeNode('p1', gId, 'point.xy', 560, 220),
-        makeNode('bar', gId, 'rebar.line', 810, 140, {}, { diameter: 20 }),
+        makeNode('bar', gId, 'rebar.line', 810, 140),
         makeNode('out', gId, 'output.rebar', 1050, 140),
       ],
       edges: [
@@ -528,13 +502,13 @@ export function createStarterStirrup(index: number, color: string): CapBeamEntit
     kind: 'rebar',
     name: '闭合箍筋',
     color,
+    diameter: 12,
     visible: true,
     graph: {
       nodes: [
         makeNode('ref_c', gId, 'ref.construction', 60, 120),
         makeNode('stirrup', gId, 'seg.stirrup', 340, 120, { jointType: 'hook135' }, {
           cover: 45,
-          diameter: 12,
           bendRadius: 30,
           hookLength: 75,
           cornerIndex: 2,
@@ -636,6 +610,7 @@ export function createDefaultCapBeamProject(): CapBeamProject {
       chamferWidth: 1300,
       chamferHeight: 1000,
       width: 2400,
+      cover: 40,
     },
     sectionX: 6050,
     skeletons: [skA, skB],

@@ -172,6 +172,24 @@ export function CapBeamInspector() {
                 <span>mm</span>
               </div>
             </div>
+
+            <div className="param-row">
+              <div className="param-label">
+                <span>保护层厚度</span>
+                <code>外轮廓净保护层</code>
+              </div>
+              <div className="param-value">
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  step={5}
+                  value={p.cover ?? 40}
+                  onChange={(e) => updateParams({ cover: Math.max(0, Number(e.target.value) || 0) })}
+                />
+                <span>mm</span>
+              </div>
+            </div>
             <div className="muted" style={{ marginTop: 6 }}>
               倒角宽度与倒角高度均为 0 时按矩形截面处理；修改尺寸后骨架、箍筋与三维预览同步联动。
             </div>

@@ -20,6 +20,7 @@ export interface RebarGroupExport {
   kind: 'rebar-group';
   name: string;
   color?: string;
+  diameter?: number;
   group?: string;
   description?: string;
   preview?: TemplatePreview;
@@ -33,6 +34,7 @@ export interface TemplateMeta {
   id: string;
   name: string;
   color?: string;
+  diameter?: number;
   group?: string;
   description?: string;
   nodeCount: number;
@@ -86,6 +88,7 @@ export function updateTemplate(
   patch: Partial<{
     name: string;
     color: string | null;
+    diameter: number;
     group: string;
     description: string;
     graph: { nodes: GraphNode[]; edges: GraphEdge[] };
@@ -141,6 +144,7 @@ export function downloadTemplateFile(template: TemplateDetail): void {
     kind: 'rebar-group',
     name: template.name,
     color: template.color,
+    diameter: template.diameter,
     group: template.group,
     description: template.description,
     preview: template.preview,

@@ -118,12 +118,24 @@ function readBody(req: any): Promise<string> {
   });
 }
 
+function inferTemplateDiameter(data: any): number {
+  const explicit = Number(data?.diameter);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  const nodes = Array.isArray(data?.graph?.nodes) ? data.graph.nodes : [];
+  for (const n of nodes) {
+    const d = Number(n?.data?.values?.diameter);
+    if (Number.isFinite(d) && d > 0) return d;
+  }
+  return 16;
+}
+
 function buildMetaFromRecord(id: string, data: any) {
   const { exposedParams, refSummary } = extractMetaFields(data.graph);
   return {
     id,
     name: String(data.name ?? '未命名大样'),
     color: typeof data.color === 'string' ? data.color : undefined,
+    diameter: inferTemplateDiameter(data),
     group: typeof data.group === 'string' ? data.group.trim() : '',
     description: typeof data.description === 'string' ? data.description : '',
     nodeCount: Array.isArray(data.graph?.nodes) ? data.graph.nodes.length : 0,
@@ -249,6 +261,7 @@ async function handleTemplateRequest(req: any, res: any) {
         id,
         name,
         color: typeof parsed.color === 'string' ? parsed.color : undefined,
+        diameter: inferTemplateDiameter(parsed),
         group,
         description,
         graph: parsed.graph,
@@ -331,6 +344,10 @@ async function handleTemplateRequest(req: any, res: any) {
       if ('color' in body) {
         if (typeof body.color === 'string') data.color = body.color;
         else if (body.color === null) delete data.color;
+      }
+      if ('diameter' in body) {
+        const d = Number(body.diameter);
+        if (Number.isFinite(d) && d > 0) data.diameter = d;
       }
       if ('group' in body) {
         data.group = typeof body.group === 'string' ? body.group.trim() : '';

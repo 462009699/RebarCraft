@@ -458,6 +458,8 @@ export function LibraryBrowser() {
                       </div>
 
                       <div className="lib-card-stats">
+                        <span>Ø{meta.diameter ?? 16}</span>
+                        <span>·</span>
                         <span>{paramCount} 个可调参数</span>
                         <span>·</span>
                         <span>{meta.nodeCount} 个节点</span>
