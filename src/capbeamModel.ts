@@ -1,6 +1,6 @@
 import type { Construction, Issue, Item, ItemResult, Rebar } from './model';
 
-export type AppMode = 'home' | 'free' | 'capbeam';
+export type AppMode = 'home' | 'free' | 'capbeam' | 'library';
 
 export type EvalMode = 'auto' | 'manual';
 

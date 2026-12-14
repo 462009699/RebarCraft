@@ -7,11 +7,27 @@ export function StatusBar() {
   const capBeamEvaluated = useAppStore((s) => s.capBeamEvaluated);
   const capBeamEditing = useAppStore((s) => s.capBeamEditing);
   const capBeamDirty = useAppStore((s) => s.capBeamDirty);
+  const libraryEditing = useAppStore((s) => s.libraryEditing);
+  const libraryTemplates = useAppStore((s) => s.libraryTemplates);
+  const libraryGroups = useAppStore((s) => s.libraryGroups);
   const results = useAppStore((s) => s.results);
   const items = useAppStore((s) => s.items);
   const mode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
   const notice = useAppStore((s) => s.notice);
+
+  if (appMode === 'library' && !libraryEditing) {
+    return (
+      <footer className="status-bar">
+        <span>钢筋大样库</span>
+        <span>共 {libraryTemplates.length} 个大样</span>
+        <span>{libraryGroups.length} 个分组</span>
+        <span className="status-spacer" />
+        {notice ? <span className="status-notice">{notice}</span> : null}
+        <span className="status-hint">点击大样卡片进入编辑 · 拖拽卡片可调整顺序</span>
+      </footer>
+    );
+  }
 
   if (appMode === 'capbeam' && !capBeamEditing) {
     const stats = capBeamEvaluated.stats;

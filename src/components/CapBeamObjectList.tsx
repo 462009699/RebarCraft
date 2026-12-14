@@ -49,7 +49,7 @@ export function CapBeamObjectList() {
         <button
           type="button"
           className="icon-button"
-          title="编辑钢筋节点图"
+          title="编辑配筋"
           onClick={(e) => {
             e.stopPropagation();
             enterEdit(entity.kind, entity.id);

@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { useAppStore, type ThemeMode } from '../store';
+import { listTemplateGroups, listTemplates } from '../templates';
 
 const THEME_CYCLE: ThemeMode[] = ['dark', 'light', 'system'];
 const THEME_LABEL: Record<ThemeMode, string> = {
@@ -14,6 +16,22 @@ export function HomePortal() {
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
 
+  const [libStats, setLibStats] = useState<{ count: number; groups: number } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([listTemplates(), listTemplateGroups()])
+      .then(([templates, groups]) => {
+        if (!cancelled) setLibStats({ count: templates.length, groups: groups.length });
+      })
+      .catch(() => {
+        // 离线或接口不可用时保持 null
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const nextTheme =
     THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
   const freeGroupCount = freeSnapshot.items.filter((i) => i.kind === 'rebar').length;
@@ -24,7 +42,7 @@ export function HomePortal() {
         <div className="brand">
           <span className="brand-mark" />
           <span className="brand-text">参数化钢筋布置系统</span>
-          <span className="brand-sub">节点化参数设计 · 多视图联动</span>
+          <span className="brand-sub">大样库驱动 · 设计布置联动</span>
         </div>
         <button
           className="theme-toggle"
@@ -37,9 +55,9 @@ export function HomePortal() {
 
       <main className="portal-main">
         <div className="portal-hero">
-          <h1>选择布筋工作场景</h1>
+          <h1>选择工作场景</h1>
           <p>
-            可进入通用的二维自由参数化布筋环境，或选择桥梁盖梁专项场景进行立面、侧面、平面与三维一体化布筋。
+            设计人员可在「自由布筋」与「盖梁布筋」中直接从钢筋大样库导入钢筋并调整参数；如需编写、分组管理或调试大样节点图，请进入「钢筋大样库」。
           </p>
         </div>
 
@@ -50,18 +68,20 @@ export function HomePortal() {
                 <rect x="24" y="24" width="232" height="92" rx="6" fill="rgba(96,165,250,0.08)" stroke="#60a5fa" strokeWidth="2" />
                 <path d="M 38 40 L 242 40 M 38 100 L 242 100" stroke="#f97316" strokeWidth="3" strokeLinecap="round" />
                 <path d="M 55 100 L 95 40 L 140 40 L 185 100 L 225 40" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinejoin="round" />
-                <circle cx="95" cy="40" r="4" fill="#38bdf8" />
-                <circle cx="185" cy="100" r="4" fill="#38bdf8" />
+                <circle cx="24" cy="24" r="4" fill="#60a5fa" />
+                <circle cx="256" cy="24" r="4" fill="#60a5fa" />
+                <circle cx="256" cy="116" r="4" fill="#60a5fa" />
+                <circle cx="24" cy="116" r="4" fill="#60a5fa" />
               </svg>
             </div>
             <div className="portal-card-body">
-              <div className="portal-card-tag">通用工作台</div>
+              <div className="portal-card-tag">设计工作台</div>
               <h2>自由布筋</h2>
               <p>
-                通过节点图自由构造任意闭合截面轮廓（含圆弧），使用路径段落、线性阵列、求交与跨对象引用完成通用二维参数化布筋。
+                通过拖拽或增减顶点快速定义任意闭合外轮廓，直接从钢筋大样库导入标准钢筋并调整参数完成二维布筋。
               </p>
               <div className="portal-card-meta">
-                当前本地工程：构造线 + {freeGroupCount} 个钢筋组
+                当前本地工程：外轮廓 + {freeGroupCount} 个钢筋组
               </div>
               <button
                 type="button"
@@ -79,7 +99,6 @@ export function HomePortal() {
           <section className="portal-card is-featured" onClick={() => setAppMode('capbeam')}>
             <div className="portal-card-visual">
               <svg viewBox="0 0 280 140" className="portal-svg">
-                {/* 四视图缩略示意 */}
                 <rect x="16" y="14" width="118" height="52" rx="4" fill="rgba(56,189,248,0.06)" stroke="rgba(148,163,184,0.35)" />
                 <polygon points="24,44 42,58 108,58 126,44 126,24 24,24" fill="rgba(96,165,250,0.12)" stroke="#60a5fa" strokeWidth="1.5" />
                 <path d="M 28 28 L 122 28 M 28 43 L 44 54 L 106 54 L 122 43" fill="none" stroke="#22c55e" strokeWidth="1.8" />
@@ -109,7 +128,7 @@ export function HomePortal() {
               <div className="portal-card-tag">桥梁专项场景</div>
               <h2>盖梁布筋</h2>
               <p>
-                直接用长、高、宽及倒角尺寸驱动盖梁轮廓；立面图、侧面图（任意位置剖切）、平面图与三维实时联动，独立定义多套骨架与箍筋并配置空间位置。
+                用长、高、宽及倒角尺寸驱动盖梁轮廓；立面、侧面（任意位置剖切）、平面与三维实时联动，从大样库导入骨架与箍筋并配置空间位置。
               </p>
               <div className="portal-card-meta">
                 {capBeam.params.length}×{capBeam.params.height}×{capBeam.params.width} mm ·{' '}
@@ -124,6 +143,47 @@ export function HomePortal() {
                 }}
               >
                 进入盖梁布筋 →
+              </button>
+            </div>
+          </section>
+
+          <section className="portal-card" onClick={() => setAppMode('library')}>
+            <div className="portal-card-visual">
+              <svg viewBox="0 0 280 140" className="portal-svg">
+                <rect x="18" y="24" width="66" height="36" rx="5" fill="rgba(56,189,248,0.1)" stroke="#38bdf8" strokeWidth="1.5" />
+                <rect x="108" y="18" width="70" height="38" rx="5" fill="rgba(167,139,250,0.12)" stroke="#a78bfa" strokeWidth="1.5" />
+                <rect x="108" y="80" width="70" height="38" rx="5" fill="rgba(250,204,21,0.12)" stroke="#eab308" strokeWidth="1.5" />
+                <rect x="200" y="50" width="62" height="38" rx="5" fill="rgba(34,197,94,0.12)" stroke="#22c55e" strokeWidth="1.5" />
+                <path d="M 84 42 C 96 42 96 37 108 37" fill="none" stroke="#94a3b8" strokeWidth="1.5" />
+                <path d="M 84 46 C 96 46 96 99 108 99" fill="none" stroke="#94a3b8" strokeWidth="1.5" />
+                <path d="M 178 37 C 189 37 189 65 200 65" fill="none" stroke="#94a3b8" strokeWidth="1.5" />
+                <path d="M 178 99 C 189 99 189 74 200 74" fill="none" stroke="#94a3b8" strokeWidth="1.5" />
+                <text x="51" y="46" textAnchor="middle" fill="#cbd5e1" fontSize="10">参数</text>
+                <text x="143" y="41" textAnchor="middle" fill="#cbd5e1" fontSize="10">几何</text>
+                <text x="143" y="103" textAnchor="middle" fill="#cbd5e1" fontSize="10">段落</text>
+                <text x="231" y="73" textAnchor="middle" fill="#cbd5e1" fontSize="10">输出</text>
+              </svg>
+            </div>
+            <div className="portal-card-body">
+              <div className="portal-card-tag">高级 · 节点图工作台</div>
+              <h2>钢筋大样库</h2>
+              <p>
+                集中分组管理、调试与编辑钢筋大样节点图，支持拖拽生成测试外轮廓与测试参考钢筋进行实时验证。
+              </p>
+              <div className="portal-card-meta">
+                {libStats
+                  ? `大样库：${libStats.count} 个大样 · ${libStats.groups} 个分组`
+                  : '大样库：连接本地服务中…'}
+              </div>
+              <button
+                type="button"
+                className="portal-enter-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAppMode('library');
+                }}
+              >
+                进入钢筋大样库 →
               </button>
             </div>
           </section>

@@ -79,18 +79,34 @@ export function TopBar() {
   const resetSample = useAppStore((s) => s.resetSample);
   const importState = useAppStore((s) => s.importState);
   const setNotice = useAppStore((s) => s.setNotice);
+
+  const libraryEditing = useAppStore((s) => s.libraryEditing);
+  const libraryTemplates = useAppStore((s) => s.libraryTemplates);
+  const libraryGroups = useAppStore((s) => s.libraryGroups);
+  const libraryDetailGroup = useAppStore((s) => s.libraryDetailGroup);
+  const libraryDetailDirty = useAppStore((s) => s.libraryDetailDirty);
+  const exitLibraryDetail = useAppStore((s) => s.exitLibraryDetail);
+
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isCapBeamOverview = appMode === 'capbeam' && !capBeamEditing;
   const isCapBeamEdit = appMode === 'capbeam' && Boolean(capBeamEditing);
+  const isLibraryOverview = appMode === 'library' && !libraryEditing;
+  const isLibraryEdit = appMode === 'library' && libraryEditing;
   const editingEntity = capBeamEditing
     ? (capBeamEditing.kind === 'skeleton' ? capBeam.skeletons : capBeam.stirrups).find(
         (e) => e.id === capBeamEditing.id,
       )
     : null;
 
-  const hasSelection = items.some((i) => i.id === selectedItemId);
-  const canOpenGraph = hasSelection && !(isCapBeamEdit && selectedItemId === 'construction');
+  const activeLibraryDetail = isLibraryEdit
+    ? items.find((i) => i.kind === 'rebar' && !i.simpleRebar)
+    : undefined;
+  const selectedObj = items.find((i) => i.id === selectedItemId);
+  const canOpenGraph =
+    isLibraryEdit &&
+    Boolean(selectedObj && !selectedObj.simpleContour && !selectedObj.simpleRebar);
+
   const dirtyCount = Object.keys(dirty).length;
   const nextTheme =
     THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
@@ -120,6 +136,23 @@ export function TopBar() {
           >
             ← 返回盖梁总览
           </button>
+        ) : isLibraryEdit ? (
+          <button
+            type="button"
+            className="back-pill-btn"
+            onClick={() => {
+              if (
+                libraryDetailDirty &&
+                !window.confirm('当前大样有未保存的修改，返回大样列表会丢失未保存改动，确定继续吗？')
+              ) {
+                return;
+              }
+              exitLibraryDetail();
+            }}
+            title="返回钢筋大样库列表"
+          >
+            ← 返回大样库
+          </button>
         ) : (
           <button
             type="button"
@@ -132,108 +165,118 @@ export function TopBar() {
         )}
         <span className="brand-mark" />
         <span className="brand-text">
-          {appMode === 'free'
-            ? '自由布筋'
-            : isCapBeamEdit
-              ? `盖梁布筋 · ${editingEntity?.name ?? ''}`
-              : '盖梁布筋'}
+          {isLibraryEdit
+            ? `钢筋大样库 · ${activeLibraryDetail?.name ?? '新建大样'}`
+            : isLibraryOverview
+              ? '钢筋大样库'
+              : appMode === 'free'
+                ? '自由布筋'
+                : isCapBeamEdit
+                  ? `盖梁布筋 · ${editingEntity?.name ?? ''}`
+                  : '盖梁布筋'}
         </span>
         <span className="brand-sub">
-          {appMode === 'free'
-            ? '参数化节点工作台'
-            : isCapBeamEdit
-              ? capBeamEditing?.kind === 'skeleton'
-                ? '立面骨架编辑'
-                : '侧面箍筋编辑'
-              : capBeam.name}
+          {isLibraryEdit
+            ? `${libraryDetailGroup ? `[${libraryDetailGroup}]` : '未分组'}${
+                libraryDetailDirty ? ' · 未保存' : ''
+              }`
+            : isLibraryOverview
+              ? `共 ${libraryTemplates.length} 个大样 · ${libraryGroups.length} 个分组`
+              : appMode === 'free'
+                ? '外轮廓与大样布筋'
+                : isCapBeamEdit
+                  ? capBeamEditing?.kind === 'skeleton'
+                    ? '立面骨架配筋'
+                    : '侧面箍筋配筋'
+                  : capBeam.name}
         </span>
       </div>
 
       <div className="top-actions">
-        <div className="segmented" title="求值模式">
-          <button
-            className={mode === 'auto' ? 'active' : ''}
-            onClick={() => setMode('auto')}
-          >
-            自动
-          </button>
-          <button
-            className={mode === 'manual' ? 'active' : ''}
-            onClick={() => setMode('manual')}
-          >
-            手动
-          </button>
-        </div>
-
-        {mode === 'manual' ? (
-          <button
-            className={`run-button ${dirtyCount || capBeamDirty ? 'hot' : ''}`}
-            onClick={runAll}
-            title="Ctrl+Enter"
-          >
-            运行{dirtyCount ? ` (${dirtyCount})` : ''}
-          </button>
-        ) : null}
-
-        {!isCapBeamOverview ? (
-          <div className="segmented" title="视图">
-            <button
-              className={view === 'canvas' ? 'active' : ''}
-              onClick={() => setView('canvas')}
-            >
-              图形
-            </button>
-            <button
-              className={view === 'graph' ? 'active' : ''}
-              onClick={() => canOpenGraph && setView('graph')}
-              disabled={!canOpenGraph}
-              title={
-                isCapBeamEdit && selectedItemId === 'construction'
-                  ? '盖梁轮廓由 5 个尺寸参数直接生成，无需节点图'
-                  : undefined
-              }
-            >
-              节点图
-            </button>
-          </div>
-        ) : null}
-
-        {isCapBeamOverview ? (
-          <button className="ghost-button" onClick={requestCapBeamFit}>
-            适应四视图
-          </button>
-        ) : view === 'canvas' ? (
-          <button className="ghost-button" onClick={requestFit}>
-            适应
-          </button>
-        ) : null}
-
-        {!isCapBeamEdit ? (
+        {!isLibraryOverview ? (
           <>
-            <span className="top-divider" />
-            <button className="ghost-button" onClick={doExport}>
-              导出
-            </button>
-            <button className="ghost-button" onClick={() => fileRef.current?.click()}>
-              导入
-            </button>
-            <button
-              className="ghost-button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    isCapBeamOverview
-                      ? '恢复默认盖梁工程会覆盖当前盖梁配置，继续吗？'
-                      : '恢复默认工程会覆盖当前工程，继续吗？',
-                  )
-                ) {
-                  if (isCapBeamOverview) resetCapBeamSample();
-                  else resetSample();
-                }
-              }}
-            >
-              恢复默认
-            </button>
+            <div className="segmented" title="求值模式">
+              <button
+                className={mode === 'auto' ? 'active' : ''}
+                onClick={() => setMode('auto')}
+              >
+                自动
+              </button>
+              <button
+                className={mode === 'manual' ? 'active' : ''}
+                onClick={() => setMode('manual')}
+              >
+                手动
+              </button>
+            </div>
+
+            {mode === 'manual' ? (
+              <button
+                className={`run-button ${dirtyCount || capBeamDirty ? 'hot' : ''}`}
+                onClick={runAll}
+                title="Ctrl+Enter"
+              >
+                运行{dirtyCount ? ` (${dirtyCount})` : ''}
+              </button>
+            ) : null}
+
+            {isLibraryEdit ? (
+              <div className="segmented" title="视图">
+                <button
+                  className={view === 'canvas' ? 'active' : ''}
+                  onClick={() => setView('canvas')}
+                >
+                  图形
+                </button>
+                <button
+                  className={view === 'graph' ? 'active' : ''}
+                  onClick={() => canOpenGraph && setView('graph')}
+                  disabled={!canOpenGraph}
+                  title={!canOpenGraph ? '请先在左侧选中「当前编辑大样」后再打开节点图' : undefined}
+                >
+                  节点图
+                </button>
+              </div>
+            ) : null}
+
+            {isCapBeamOverview ? (
+              <button className="ghost-button" onClick={requestCapBeamFit}>
+                适应四视图
+              </button>
+            ) : view === 'canvas' ? (
+              <button className="ghost-button" onClick={requestFit}>
+                适应
+              </button>
+            ) : null}
+
+            {!isLibraryEdit && !isCapBeamEdit ? (
+              <>
+                <span className="top-divider" />
+                <button className="ghost-button" onClick={doExport}>
+                  导出
+                </button>
+                <button className="ghost-button" onClick={() => fileRef.current?.click()}>
+                  导入
+                </button>
+                <button
+                  className="ghost-button"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        isCapBeamOverview
+                          ? '恢复默认盖梁工程会覆盖当前盖梁配置，继续吗？'
+                          : '恢复默认工程会覆盖当前工程，继续吗？',
+                      )
+                    ) {
+                      if (isCapBeamOverview) resetCapBeamSample();
+                      else resetSample();
+                    }
+                  }}
+                >
+                  恢复默认
+                </button>
+              </>
+            ) : null}
           </>
         ) : null}
 

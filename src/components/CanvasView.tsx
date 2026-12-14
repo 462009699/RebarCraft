@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Rebar } from '../model';
+import type { Rebar, Vec2 } from '../model';
 import { bboxOfLoop, bboxOfPoints, bboxOfRebars } from '../geometry';
-import { chainToScreenPath, loopToScreenPath, toScreen, type View } from '../path';
-import { useAppStore } from '../store';
+import { chainToScreenPath, loopToScreenPath, toScreen, toWorld, type View } from '../path';
+import { useAppStore, type CanvasTool } from '../store';
 
 type Box = { minX: number; minY: number; maxX: number; maxY: number };
 
@@ -17,6 +17,10 @@ function mergeBox(a: Box | null, b: Box | null): Box | null {
   };
 }
 
+function snapCoord(val: number, step: number): number {
+  return Math.round(Math.round(val / step) * step * 1000) / 1000;
+}
+
 export function CanvasView() {
   const appMode = useAppStore((s) => s.appMode);
   const capBeamEditing = useAppStore((s) => s.capBeamEditing);
@@ -28,11 +32,21 @@ export function CanvasView() {
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectItem = useAppStore((s) => s.selectItem);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
+  const canvasTool = useAppStore((s) => s.canvasTool);
+  const setCanvasTool = useAppStore((s) => s.setCanvasTool);
+  const updateSimpleContourVertices = useAppStore((s) => s.updateSimpleContourVertices);
+  const insertSimpleContourVertex = useAppStore((s) => s.insertSimpleContourVertex);
+  const removeSimpleContourVertex = useAppStore((s) => s.removeSimpleContourVertex);
+  const addSimpleTestRebar = useAppStore((s) => s.addSimpleTestRebar);
+  const updateSimpleRebar = useAppStore((s) => s.updateSimpleRebar);
+  const insertSimpleRebarVertex = useAppStore((s) => s.insertSimpleRebarVertex);
+  const removeSimpleRebarVertex = useAppStore((s) => s.removeSimpleRebarVertex);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
   const runAll = useAppStore((s) => s.runAll);
   const fitTick = useAppStore((s) => s.fitTick);
   const resolvedTheme = useAppStore((s) => s.resolvedTheme);
+
   const canvasColors =
     resolvedTheme === 'light'
       ? {
@@ -63,7 +77,14 @@ export function CanvasView() {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ scale: 0.6, tx: 120, ty: 560 });
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [hoveredVertexIdx, setHoveredVertexIdx] = useState<number | null>(null);
+  const [drawPreview, setDrawPreview] = useState<{
+    tool: Exclude<CanvasTool, 'select'>;
+    start: Vec2;
+    end: Vec2;
+  } | null>(null);
   const didFit = useRef(false);
+
   const panRef = useRef<{
     id: number;
     x: number;
@@ -71,6 +92,7 @@ export function CanvasView() {
     tx: number;
     ty: number;
   } | null>(null);
+
   const dragPointRef = useRef<{
     pointerId: number;
     itemId: string;
@@ -83,6 +105,40 @@ export function CanvasView() {
     lastX: number;
     lastY: number;
   } | null>(null);
+
+  const dragVertexRef = useRef<{
+    pointerId: number;
+    kind: 'contour' | 'rebar';
+    itemId: string;
+    vertexIndex: number;
+    baseVertices: Vec2[];
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+
+  const drawDragRef = useRef<{
+    pointerId: number;
+    tool: Exclude<CanvasTool, 'select'>;
+    start: Vec2;
+    end: Vec2;
+  } | null>(null);
+
+  useEffect(() => {
+    if (canvasTool === 'select') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        drawDragRef.current = null;
+        setDrawPreview(null);
+        setCanvasTool('select');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canvasTool, setCanvasTool]);
 
   const constructionItem = items.find((i) => i.kind === 'construction');
   const construction = constructionItem
@@ -97,9 +153,36 @@ export function CanvasView() {
     [items],
   );
 
+  const editableShape = useMemo(() => {
+    if (appMode === 'capbeam' && capBeamEditing) return null;
+    const activeItem = items.find((i) => i.id === selectedItemId && i.visible);
+    if (!activeItem) return null;
+    if (activeItem.kind === 'construction' && activeItem.simpleContour) {
+      return {
+        kind: 'contour' as const,
+        itemId: activeItem.id,
+        vertices: activeItem.simpleContour.vertices,
+        closed: true,
+        color: '#60a5fa',
+      };
+    }
+    if (activeItem.kind === 'rebar' && activeItem.simpleRebar) {
+      return {
+        kind: 'rebar' as const,
+        itemId: activeItem.id,
+        vertices: activeItem.simpleRebar.vertices,
+        closed: Boolean(
+          activeItem.simpleRebar.closed && activeItem.simpleRebar.vertices.length >= 3,
+        ),
+        color: activeItem.color ?? '#f97316',
+      };
+    }
+    return null;
+  }, [appMode, capBeamEditing, items, selectedItemId]);
+
   const controlPoints = useMemo(() => {
     const activeItem = items.find((i) => i.id === selectedItemId && i.visible);
-    if (!activeItem) return [];
+    if (!activeItem || activeItem.simpleContour || activeItem.simpleRebar) return [];
     const color = activeItem.kind === 'construction' ? '#60a5fa' : activeItem.color ?? '#38bdf8';
     const list: Array<{
       key: string;
@@ -137,9 +220,15 @@ export function CanvasView() {
     if (constructionItem?.visible && construction) {
       box = mergeBox(box, bboxOfLoop(construction.outer));
     }
+    if (constructionItem?.visible && constructionItem.simpleContour?.vertices.length) {
+      box = mergeBox(box, bboxOfPoints(constructionItem.simpleContour.vertices));
+    }
     for (const item of groups) {
       const rebars = results[item.id]?.rebars;
       if (rebars?.length) box = mergeBox(box, bboxOfRebars(rebars));
+      if (item.simpleRebar?.vertices.length) {
+        box = mergeBox(box, bboxOfPoints(item.simpleRebar.vertices));
+      }
     }
     if (controlPoints.length) {
       box = mergeBox(
@@ -216,7 +305,24 @@ export function CanvasView() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const clientToSnappedWorld = (clientX: number, clientY: number, step: number): Vec2 => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const sx = rect ? clientX - rect.left : clientX;
+    const sy = rect ? clientY - rect.top : clientY;
+    const w = toWorld({ x: sx, y: sy }, view);
+    return { x: snapCoord(w.x, step), y: snapCoord(w.y, step) };
+  };
+
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button === 0 && canvasTool !== 'select') {
+      const step = e.shiftKey ? 50 : e.altKey ? 1 : 10;
+      const start = clientToSnappedWorld(e.clientX, e.clientY, step);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const drag = { pointerId: e.pointerId, tool: canvasTool, start, end: start };
+      drawDragRef.current = drag;
+      setDrawPreview({ tool: canvasTool, start, end: start });
+      return;
+    }
     if (e.button !== 0 && e.button !== 1) return;
     if (e.button === 1) e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -230,14 +336,36 @@ export function CanvasView() {
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const dv = dragVertexRef.current;
+    if (dv && dv.pointerId === e.pointerId) {
+      const rawX = dv.startX + (e.clientX - dv.startClientX) / view.scale;
+      const rawY = dv.startY - (e.clientY - dv.startClientY) / view.scale;
+      const snap = e.shiftKey ? 50 : e.altKey ? 1 : 10;
+      const nextX = snapCoord(rawX, snap);
+      const nextY = snapCoord(rawY, snap);
+      if (nextX !== dv.lastX || nextY !== dv.lastY) {
+        dv.lastX = nextX;
+        dv.lastY = nextY;
+        const nextVerts = dv.baseVertices.map((v, idx) =>
+          idx === dv.vertexIndex ? { x: nextX, y: nextY } : v,
+        );
+        dv.baseVertices = nextVerts;
+        if (dv.kind === 'contour') {
+          updateSimpleContourVertices(dv.itemId, nextVerts);
+        } else {
+          updateSimpleRebar(dv.itemId, { vertices: nextVerts });
+        }
+      }
+      return;
+    }
+
     const dp = dragPointRef.current;
     if (dp && dp.pointerId === e.pointerId) {
       const rawX = dp.startX + (e.clientX - dp.startClientX) / view.scale;
       const rawY = dp.startY - (e.clientY - dp.startClientY) / view.scale;
       const snap = e.shiftKey ? 10 : dp.step > 0 ? dp.step : 1;
-      const snapVal = (val: number) => Math.round(Math.round(val / snap) * snap * 1000) / 1000;
-      const nextX = snapVal(rawX);
-      const nextY = snapVal(rawY);
+      const nextX = snapCoord(rawX, snap);
+      const nextY = snapCoord(rawY, snap);
       if (nextX !== dp.lastX || nextY !== dp.lastY) {
         dp.lastX = nextX;
         dp.lastY = nextY;
@@ -248,6 +376,16 @@ export function CanvasView() {
       }
       return;
     }
+
+    const dd = drawDragRef.current;
+    if (dd && dd.pointerId === e.pointerId) {
+      const step = e.shiftKey ? 50 : e.altKey ? 1 : 10;
+      const end = clientToSnappedWorld(e.clientX, e.clientY, step);
+      dd.end = end;
+      setDrawPreview({ tool: dd.tool, start: dd.start, end });
+      return;
+    }
+
     const p = panRef.current;
     if (!p || p.id !== e.pointerId) return;
     setView((v) => ({
@@ -258,6 +396,17 @@ export function CanvasView() {
   };
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragVertexRef.current?.pointerId === e.pointerId) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      dragVertexRef.current = null;
+      setDraggingKey(null);
+      return;
+    }
+
     if (dragPointRef.current?.pointerId === e.pointerId) {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -268,8 +417,47 @@ export function CanvasView() {
       setDraggingKey(null);
       return;
     }
+
+    if (drawDragRef.current?.pointerId === e.pointerId) {
+      const { tool, start, end } = drawDragRef.current;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      drawDragRef.current = null;
+      setDrawPreview(null);
+      if (tool === 'drawContour') {
+        const dx = Math.abs(end.x - start.x);
+        const dy = Math.abs(end.y - start.y);
+        if (dx >= 20 && dy >= 20 && constructionItem) {
+          const minX = Math.min(start.x, end.x);
+          const maxX = Math.max(start.x, end.x);
+          const minY = Math.min(start.y, end.y);
+          const maxY = Math.max(start.y, end.y);
+          updateSimpleContourVertices(constructionItem.id, [
+            { x: minX, y: minY },
+            { x: maxX, y: minY },
+            { x: maxX, y: maxY },
+            { x: minX, y: maxY },
+          ]);
+          selectItem(constructionItem.id);
+        }
+      } else if (tool === 'drawRebar') {
+        if (Math.hypot(end.x - start.x, end.y - start.y) >= 20) {
+          addSimpleTestRebar([start, end]);
+        }
+      }
+      setCanvasTool('select');
+      return;
+    }
+
     if (panRef.current?.id === e.pointerId) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       panRef.current = null;
     }
   };
@@ -312,10 +500,70 @@ export function CanvasView() {
     return 0;
   });
 
+  const edgeMidpoints = useMemo(() => {
+    if (!editableShape) return [];
+    const verts = editableShape.vertices;
+    const list: Array<{ afterIndex: number; point: Vec2 }> = [];
+    const edgeCount = editableShape.closed ? verts.length : Math.max(0, verts.length - 1);
+    for (let i = 0; i < edgeCount; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      list.push({
+        afterIndex: i,
+        point: {
+          x: Math.round(((a.x + b.x) / 2) * 100) / 100,
+          y: Math.round(((a.y + b.y) / 2) * 100) / 100,
+        },
+      });
+    }
+    return list;
+  }, [editableShape]);
+
+  const showDrawTools = appMode === 'free' || appMode === 'library';
+
+  const hintText =
+    canvasTool === 'drawContour'
+      ? '在画布上按住左键拖拽出矩形外轮廓（Esc 取消）'
+      : canvasTool === 'drawRebar'
+        ? '在画布上按住左键拖拽生成测试钢筋（Esc 取消）'
+        : editableShape
+          ? '滚轮缩放 · 拖拽顶点调整形状 · 点边中点 + 增加顶点 · 右键顶点删除（Shift 50mm / Alt 1mm）'
+          : '滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）';
+
   return (
     <div className="canvas-wrap" ref={wrapRef}>
       <div className="canvas-toolbar">
         <span className="canvas-title">图形视图</span>
+        {showDrawTools ? (
+          <div className="canvas-tool-group" role="group" aria-label="画布工具">
+            <button
+              type="button"
+              className={`canvas-tool-btn ${canvasTool === 'select' ? 'is-active' : ''}`}
+              onClick={() => setCanvasTool('select')}
+            >
+              选择/拖拽
+            </button>
+            <button
+              type="button"
+              className={`canvas-tool-btn ${canvasTool === 'drawContour' ? 'is-active' : ''}`}
+              onClick={() => setCanvasTool(canvasTool === 'drawContour' ? 'select' : 'drawContour')}
+              title="在画布上拖出新的矩形外轮廓"
+            >
+              拖绘外轮廓
+            </button>
+            {appMode === 'library' ? (
+              <button
+                type="button"
+                className={`canvas-tool-btn ${canvasTool === 'drawRebar' ? 'is-active' : ''}`}
+                onClick={() => setCanvasTool(canvasTool === 'drawRebar' ? 'select' : 'drawRebar')}
+                title="在画布上拖出一条新的测试参考钢筋"
+              >
+                拖绘测试钢筋
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {appMode === 'capbeam' && capBeamEditing?.kind === 'stirrup' ? (
           <div className="canvas-section-scrub">
             <span>预览截面 X = {Math.round(capBeamSectionX)} mm</span>
@@ -329,7 +577,7 @@ export function CanvasView() {
             />
           </div>
         ) : (
-          <span className="canvas-hint">滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）</span>
+          <span className="canvas-hint">{hintText}</span>
         )}
         <span className="canvas-mode">{evaluationMode === 'auto' ? '自动重算' : '手动运行'}</span>
       </div>
@@ -343,7 +591,7 @@ export function CanvasView() {
 
       <svg
         ref={svgRef}
-        className="canvas-svg"
+        className={`canvas-svg ${canvasTool !== 'select' ? 'is-drawing' : ''}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -398,8 +646,12 @@ export function CanvasView() {
             stroke={constructionValid ? '#60a5fa' : '#ef4444'}
             strokeWidth={selectedItemId === constructionItem?.id ? 3 : 2}
             strokeDasharray={constructionValid ? undefined : '7 5'}
-            onPointerDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => {
+              if (canvasTool !== 'select') return;
+              e.stopPropagation();
+            }}
             onClick={(e) => {
+              if (canvasTool !== 'select') return;
               e.stopPropagation();
               if (constructionItem) selectItem(constructionItem.id);
             }}
@@ -429,11 +681,131 @@ export function CanvasView() {
                   ))
                 : null}
               {rebars.map((r, i) => (
-                <RebarPath key={i} itemId={item.id} itemName={item.name} color={item.color ?? '#f97316'} rebar={r} index={i} view={view} valid={valid} onSelect={() => selectItem(item.id)} />
+                <RebarPath
+                  key={i}
+                  itemName={item.name}
+                  color={item.color ?? '#f97316'}
+                  rebar={r}
+                  index={i}
+                  view={view}
+                  valid={valid}
+                  interactive={canvasTool === 'select'}
+                  onSelect={() => selectItem(item.id)}
+                />
               ))}
             </g>
           );
         })}
+
+        {editableShape && canvasTool === 'select' ? (
+          <g className="vertex-edit-layer">
+            {edgeMidpoints.map((mid) => {
+              const sp = toScreen(mid.point, view);
+              return (
+                <g
+                  key={`mid-${mid.afterIndex}`}
+                  className="vertex-midpoint-handle"
+                  transform={`translate(${sp.x}, ${sp.y})`}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    if (editableShape.kind === 'contour') {
+                      insertSimpleContourVertex(editableShape.itemId, mid.afterIndex, mid.point);
+                    } else {
+                      insertSimpleRebarVertex(editableShape.itemId, mid.afterIndex, mid.point);
+                    }
+                  }}
+                >
+                  <circle r={10} fill="transparent" />
+                  <circle
+                    r={6.5}
+                    fill={canvasColors.pointFill}
+                    stroke={editableShape.color}
+                    strokeWidth={1.3}
+                    opacity={0.9}
+                  />
+                  <path
+                    d="M -3 0 L 3 0 M 0 -3 L 0 3"
+                    stroke={editableShape.color}
+                    strokeWidth={1.4}
+                    strokeLinecap="round"
+                  />
+                  <title>点击在此边中点插入顶点</title>
+                </g>
+              );
+            })}
+
+            {editableShape.vertices.map((v, idx) => {
+              const key = `v:${editableShape.itemId}:${idx}`;
+              const sp = toScreen(v, view);
+              const isDragging = draggingKey === key;
+              const isHovered = hoveredVertexIdx === idx;
+              const label =
+                isDragging || isHovered
+                  ? `V${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)})`
+                  : `V${idx + 1}`;
+              return (
+                <g
+                  key={key}
+                  className={`control-point vertex-handle ${isDragging ? 'is-dragging' : ''}`}
+                  transform={`translate(${sp.x}, ${sp.y})`}
+                  onPointerEnter={() => setHoveredVertexIdx(idx)}
+                  onPointerLeave={() => setHoveredVertexIdx((cur) => (cur === idx ? null : cur))}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (editableShape.kind === 'contour') {
+                      removeSimpleContourVertex(editableShape.itemId, idx);
+                    } else {
+                      removeSimpleRebarVertex(editableShape.itemId, idx);
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    svgRef.current?.setPointerCapture(e.pointerId);
+                    dragVertexRef.current = {
+                      pointerId: e.pointerId,
+                      kind: editableShape.kind,
+                      itemId: editableShape.itemId,
+                      vertexIndex: idx,
+                      baseVertices: editableShape.vertices.map((pt) => ({ ...pt })),
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      startX: v.x,
+                      startY: v.y,
+                      lastX: v.x,
+                      lastY: v.y,
+                    };
+                    setDraggingKey(key);
+                  }}
+                >
+                  <circle r={13} fill="transparent" />
+                  <circle
+                    r={isDragging ? 8.5 : 7}
+                    fill={editableShape.color}
+                    opacity={isDragging ? 0.35 : 0.16}
+                  />
+                  <circle
+                    r={isDragging ? 6 : 5}
+                    fill={isDragging ? canvasColors.pointFillActive : canvasColors.pointFill}
+                    stroke={editableShape.color}
+                    strokeWidth={2.2}
+                  />
+                  <text
+                    x={9}
+                    y={-8}
+                    className="control-point-label"
+                    fill={isDragging || isHovered ? canvasColors.labelActive : canvasColors.label}
+                  >
+                    {label}
+                  </text>
+                  <title>{`顶点 V${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)}) · 拖拽移动 · 右键删除`}</title>
+                </g>
+              );
+            })}
+          </g>
+        ) : null}
 
         {controlPoints.map((cp) => {
           const sp = toScreen({ x: cp.x, y: cp.y }, view);
@@ -447,7 +819,7 @@ export function CanvasView() {
               className={`control-point ${active ? 'is-active' : ''} ${isDragging ? 'is-dragging' : ''}`}
               transform={`translate(${sp.x}, ${sp.y})`}
               onPointerDown={(e) => {
-                if (e.button !== 0) return;
+                if (e.button !== 0 || canvasTool !== 'select') return;
                 e.stopPropagation();
                 if (!cp.selected) selectItem(cp.itemId);
                 svgRef.current?.setPointerCapture(e.pointerId);
@@ -498,6 +870,77 @@ export function CanvasView() {
           );
         })}
 
+        {drawPreview
+          ? (() => {
+              const s = toScreen(drawPreview.start, view);
+              const e = toScreen(drawPreview.end, view);
+              if (drawPreview.tool === 'drawContour') {
+                const x = Math.min(s.x, e.x);
+                const y = Math.min(s.y, e.y);
+                const w = Math.abs(e.x - s.x);
+                const h = Math.abs(e.y - s.y);
+                const worldW = Math.round(Math.abs(drawPreview.end.x - drawPreview.start.x));
+                const worldH = Math.round(Math.abs(drawPreview.end.y - drawPreview.start.y));
+                return (
+                  <g pointerEvents="none">
+                    <rect
+                      x={x}
+                      y={y}
+                      width={w}
+                      height={h}
+                      fill="rgba(56, 189, 248, 0.12)"
+                      stroke="#38bdf8"
+                      strokeWidth={2}
+                      strokeDasharray="6 4"
+                    />
+                    <text
+                      x={x + w / 2}
+                      y={y - 8}
+                      textAnchor="middle"
+                      fill="#38bdf8"
+                      fontSize={12}
+                      fontWeight={600}
+                    >
+                      {worldW} × {worldH} mm
+                    </text>
+                  </g>
+                );
+              }
+              const len = Math.round(
+                Math.hypot(
+                  drawPreview.end.x - drawPreview.start.x,
+                  drawPreview.end.y - drawPreview.start.y,
+                ),
+              );
+              return (
+                <g pointerEvents="none">
+                  <line
+                    x1={s.x}
+                    y1={s.y}
+                    x2={e.x}
+                    y2={e.y}
+                    stroke="#f97316"
+                    strokeWidth={3}
+                    strokeDasharray="6 4"
+                    strokeLinecap="round"
+                  />
+                  <circle cx={s.x} cy={s.y} r={4} fill="#f97316" />
+                  <circle cx={e.x} cy={e.y} r={4} fill="#f97316" />
+                  <text
+                    x={(s.x + e.x) / 2}
+                    y={(s.y + e.y) / 2 - 10}
+                    textAnchor="middle"
+                    fill="#f97316"
+                    fontSize={12}
+                    fontWeight={600}
+                  >
+                    L = {len} mm
+                  </text>
+                </g>
+              );
+            })()
+          : null}
+
         {!constructionPath && !groups.some((g) => results[g.id]?.rebars?.length) && !controlPoints.length ? (
           <text x={size.w / 2} y={size.h / 2} textAnchor="middle" fill={canvasColors.empty} fontSize={14}>
             还没有可显示的几何结果
@@ -509,22 +952,22 @@ export function CanvasView() {
 }
 
 function RebarPath({
-  itemId,
   itemName,
   color,
   rebar,
   index,
   view,
   valid,
+  interactive,
   onSelect,
 }: {
-  itemId: string;
   itemName: string;
   color: string;
   rebar: Rebar;
   index: number;
   view: View;
   valid: boolean;
+  interactive: boolean;
   onSelect: () => void;
 }) {
   const d = chainToScreenPath(rebar.chain, view);
@@ -538,8 +981,12 @@ function RebarPath({
       strokeLinejoin="round"
       strokeDasharray={valid ? undefined : '7 5'}
       className="rebar-path"
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (!interactive) return;
+        e.stopPropagation();
+      }}
       onClick={(e) => {
+        if (!interactive) return;
         e.stopPropagation();
         onSelect();
       }}

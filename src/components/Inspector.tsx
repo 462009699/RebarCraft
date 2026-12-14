@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GraphNode, Item } from '../model';
+import type { GraphNode, Item, Vec2 } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
 import { exposedParamNodesFor, exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
 import { useAppStore } from '../store';
-import { saveItemToLibrary } from '../templates';
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -92,7 +91,337 @@ function MultiSelect({
   );
 }
 
+function SimpleContourInspector({ item }: { item: Item }) {
+  const results = useAppStore((s) => s.results);
+  const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const updateSimpleContourVertices = useAppStore((s) => s.updateSimpleContourVertices);
+  const insertSimpleContourVertex = useAppStore((s) => s.insertSimpleContourVertex);
+  const removeSimpleContourVertex = useAppStore((s) => s.removeSimpleContourVertex);
+  const setSimpleContourPreset = useAppStore((s) => s.setSimpleContourPreset);
+  const setCanvasTool = useAppStore((s) => s.setCanvasTool);
+  const setView = useAppStore((s) => s.setView);
+  const canvasTool = useAppStore((s) => s.canvasTool);
+
+  const verts = item.simpleContour?.vertices ?? [];
+  const result = results[item.id];
+  const construction = result?.construction;
+  const issues = result?.issues ?? [];
+  const bbox = construction ? bboxOfLoop(construction.outer) : null;
+
+  const updateVertex = (idx: number, patch: Partial<Vec2>) => {
+    const next = verts.map((v, i) => (i === idx ? { ...v, ...patch } : v));
+    updateSimpleContourVertices(item.id, next);
+  };
+
+  const addVertexAtEnd = () => {
+    if (verts.length < 2) {
+      updateSimpleContourVertices(item.id, [
+        ...verts,
+        { x: (verts[0]?.x ?? 0) + 1000, y: verts[0]?.y ?? 0 },
+      ]);
+      return;
+    }
+    const a = verts[verts.length - 1];
+    const b = verts[0];
+    insertSimpleContourVertex(item.id, verts.length - 1, {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+    });
+  };
+
+  return (
+    <div className="inspector">
+      <div className="inspector-head">
+        <div>
+          <div className="inspector-eyebrow">外轮廓（顶点编辑）</div>
+          <input
+            className="title-input"
+            value={item.name}
+            onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
+          />
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">轮廓信息</div>
+        <div className="field row">
+          <label>可见</label>
+          <input
+            type="checkbox"
+            checked={item.visible}
+            onChange={(e) => updateItemMeta(item.id, { visible: e.target.checked })}
+          />
+        </div>
+        <div className="stat-grid">
+          <Stat label="顶点数" value={`${verts.length}`} />
+          <Stat label="状态" value={result?.valid ? '有效闭合' : '有错误'} />
+        </div>
+        {bbox ? (
+          <div className="bbox">
+            宽 {(bbox.maxX - bbox.minX).toFixed(0)} × 高 {(bbox.maxY - bbox.minY).toFixed(0)} mm
+          </div>
+        ) : null}
+      </div>
+
+      <div className="section">
+        <div className="section-title">快捷外形与拖绘</div>
+        <div className="quick-chip-row" style={{ marginBottom: 8 }}>
+          <button
+            type="button"
+            className="ghost-button compact-button"
+            onClick={() => setSimpleContourPreset(item.id, 'capbeam')}
+          >
+            倒角盖梁
+          </button>
+          <button
+            type="button"
+            className="ghost-button compact-button"
+            onClick={() => setSimpleContourPreset(item.id, 'rect')}
+          >
+            矩形
+          </button>
+          <button
+            type="button"
+            className="ghost-button compact-button"
+            onClick={() => setSimpleContourPreset(item.id, 'section')}
+          >
+            盖梁截面
+          </button>
+        </div>
+        <button
+          type="button"
+          className={`add-group-button ${canvasTool === 'drawContour' ? 'is-active' : ''}`}
+          style={{ width: '100%' }}
+          onClick={() => {
+            setView('canvas');
+            setCanvasTool(canvasTool === 'drawContour' ? 'select' : 'drawContour');
+          }}
+        >
+          {canvasTool === 'drawContour' ? '正在拖绘外轮廓（Esc 取消）' : '在画布上拖绘外轮廓'}
+        </button>
+      </div>
+
+      <div className="section">
+        <div className="section-title">顶点坐标 ({verts.length})</div>
+        <div className="vertex-table">
+          {verts.map((v, idx) => (
+            <div className="vertex-row" key={idx}>
+              <span className="vertex-tag">V{idx + 1}</span>
+              <label className="xy-field">
+                <span>X</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={v.x}
+                  onChange={(e) => updateVertex(idx, { x: Number(e.target.value) })}
+                />
+              </label>
+              <label className="xy-field">
+                <span>Y</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={v.y}
+                  onChange={(e) => updateVertex(idx, { y: Number(e.target.value) })}
+                />
+              </label>
+              <button
+                type="button"
+                className="icon-button danger"
+                disabled={verts.length <= 3}
+                title={verts.length <= 3 ? '至少保留 3 个顶点' : '删除此顶点'}
+                onClick={() => removeSimpleContourVertex(item.id, idx)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="ghost-button"
+          style={{ width: '100%', marginTop: 8 }}
+          onClick={addVertexAtEnd}
+        >
+          + 添加顶点
+        </button>
+        <div className="muted" style={{ marginTop: 6 }}>
+          提示：在图形中可直接拖拽顶点位置，点击边中点 + 号可插入顶点，右键顶点可删除。
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">检查 {issues.length ? `(${issues.length})` : ''}</div>
+        {issues.length ? (
+          issues.map((issue) => (
+            <div key={issue.id} className={`issue-row ${issue.severity}`}>
+              <span className="issue-code">{issue.code}</span>
+              <span>{issue.message}</span>
+            </div>
+          ))
+        ) : (
+          <div className="muted">外轮廓有效。</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SimpleRebarInspector({ item }: { item: Item }) {
+  const results = useAppStore((s) => s.results);
+  const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const updateSimpleRebar = useAppStore((s) => s.updateSimpleRebar);
+  const insertSimpleRebarVertex = useAppStore((s) => s.insertSimpleRebarVertex);
+  const removeSimpleRebarVertex = useAppStore((s) => s.removeSimpleRebarVertex);
+
+  const data = item.simpleRebar!;
+  const verts = data.vertices;
+  const result = results[item.id];
+  const issues = result?.issues ?? [];
+
+  const updateVertex = (idx: number, patch: Partial<Vec2>) => {
+    const next = verts.map((v, i) => (i === idx ? { ...v, ...patch } : v));
+    updateSimpleRebar(item.id, { vertices: next });
+  };
+
+  const addVertexAtEnd = () => {
+    const last = verts[verts.length - 1] ?? { x: 0, y: 0 };
+    const prev = verts[verts.length - 2] ?? { x: last.x - 1000, y: last.y };
+    const dx = last.x - prev.x;
+    const dy = last.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    insertSimpleRebarVertex(item.id, verts.length - 1, {
+      x: last.x + (dx / len) * 500,
+      y: last.y + (dy / len) * 500,
+    });
+  };
+
+  return (
+    <div className="inspector">
+      <div className="inspector-head">
+        <div>
+          <div className="inspector-eyebrow">测试参考钢筋</div>
+          <input
+            className="title-input"
+            value={item.name}
+            onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
+          />
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">基本属性</div>
+        <div className="field row">
+          <label>可见</label>
+          <input
+            type="checkbox"
+            checked={item.visible}
+            onChange={(e) => updateItemMeta(item.id, { visible: e.target.checked })}
+          />
+        </div>
+        <div className="field row">
+          <label>颜色</label>
+          <input
+            type="color"
+            value={item.color ?? '#38bdf8'}
+            onChange={(e) => updateItemMeta(item.id, { color: e.target.value })}
+          />
+        </div>
+        <div className="param-row">
+          <div className="param-label">
+            <span>直径</span>
+          </div>
+          <div className="param-value">
+            <input
+              type="number"
+              min={6}
+              max={60}
+              step={2}
+              value={data.diameter}
+              onChange={(e) =>
+                updateSimpleRebar(item.id, {
+                  diameter: Math.max(2, Number(e.target.value) || 16),
+                })
+              }
+            />
+            <span>mm</span>
+          </div>
+        </div>
+        <div className="field row" style={{ marginTop: 6 }}>
+          <label>闭合折线</label>
+          <input
+            type="checkbox"
+            checked={Boolean(data.closed)}
+            onChange={(e) => updateSimpleRebar(item.id, { closed: e.target.checked })}
+          />
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">折线顶点 ({verts.length})</div>
+        <div className="vertex-table">
+          {verts.map((v, idx) => (
+            <div className="vertex-row" key={idx}>
+              <span className="vertex-tag">V{idx + 1}</span>
+              <label className="xy-field">
+                <span>X</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={v.x}
+                  onChange={(e) => updateVertex(idx, { x: Number(e.target.value) })}
+                />
+              </label>
+              <label className="xy-field">
+                <span>Y</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={v.y}
+                  onChange={(e) => updateVertex(idx, { y: Number(e.target.value) })}
+                />
+              </label>
+              <button
+                type="button"
+                className="icon-button danger"
+                disabled={verts.length <= 2}
+                title={verts.length <= 2 ? '至少保留 2 个顶点' : '删除此顶点'}
+                onClick={() => removeSimpleRebarVertex(item.id, idx)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="ghost-button"
+          style={{ width: '100%', marginTop: 8 }}
+          onClick={addVertexAtEnd}
+        >
+          + 添加顶点
+        </button>
+      </div>
+
+      <div className="section">
+        <div className="section-title">检查 {issues.length ? `(${issues.length})` : ''}</div>
+        {issues.length ? (
+          issues.map((issue) => (
+            <div key={issue.id} className={`issue-row ${issue.severity}`}>
+              <span className="issue-code">{issue.code}</span>
+              <span>{issue.message}</span>
+            </div>
+          ))
+        ) : (
+          <div className="muted">测试钢筋有效。</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ItemInspector({ item }: { item: Item }) {
+  const appMode = useAppStore((s) => s.appMode);
   const results = useAppStore((s) => s.results);
   const items = useAppStore((s) => s.items);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
@@ -100,8 +429,14 @@ function ItemInspector({ item }: { item: Item }) {
   const selectNode = useAppStore((s) => s.selectNode);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
-  const showToast = useAppStore((s) => s.showToast);
-  const [savingTemplate, setSavingTemplate] = useState(false);
+
+  const libraryGroups = useAppStore((s) => s.libraryGroups);
+  const libraryDetailGroup = useAppStore((s) => s.libraryDetailGroup);
+  const libraryDetailDescription = useAppStore((s) => s.libraryDetailDescription);
+  const libraryDetailDirty = useAppStore((s) => s.libraryDetailDirty);
+  const setLibraryDetailMeta = useAppStore((s) => s.setLibraryDetailMeta);
+
+  const isLibrary = appMode === 'library';
 
   const result = results[item.id];
   const params = item.graph.nodes
@@ -137,8 +472,11 @@ function ItemInspector({ item }: { item: Item }) {
       <div className="inspector-head">
         <div>
           <div className="inspector-eyebrow">
-            {item.kind === 'construction' ? '构造线' : '钢筋组'}
+            {isLibrary ? '钢筋大样（调试中）' : item.kind === 'construction' ? '构造线' : '钢筋组'}
             {pending ? <span className="badge pending">待运行</span> : null}
+            {isLibrary && libraryDetailDirty ? (
+              <span className="badge pending">未保存</span>
+            ) : null}
           </div>
           <input
             className="title-input"
@@ -146,27 +484,41 @@ function ItemInspector({ item }: { item: Item }) {
             onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
           />
         </div>
-        {item.kind === 'rebar' ? (
-          <button
-            className="ghost-button compact-button"
-            disabled={savingTemplate}
-            onClick={async () => {
-              setSavingTemplate(true);
-              try {
-                const meta = await saveItemToLibrary(item.id);
-                showToast(`已保存到模板库：${meta.name}`);
-              } catch (e) {
-                showToast(`保存模板失败：${e instanceof Error ? e.message : String(e)}`);
-              } finally {
-                setSavingTemplate(false);
-              }
-            }}
-            title="保存到钢筋模板库，方便复用"
-          >
-            {savingTemplate ? '保存中…' : '保存模板'}
-          </button>
-        ) : null}
       </div>
+
+      {isLibrary && item.kind === 'rebar' ? (
+        <div className="section">
+          <div className="section-title">大样库归档信息</div>
+          <div className="field">
+            <label>所属分组</label>
+            <select
+              className="ref-select"
+              value={libraryDetailGroup}
+              onChange={(e) => setLibraryDetailMeta({ group: e.target.value })}
+            >
+              <option value="">未分组</option>
+              {libraryGroups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+              {libraryDetailGroup && !libraryGroups.includes(libraryDetailGroup) ? (
+                <option value={libraryDetailGroup}>{libraryDetailGroup}</option>
+              ) : null}
+            </select>
+          </div>
+          <div className="field">
+            <label>大样说明（导入前展示给设计人员）</label>
+            <textarea
+              className="coord-textarea"
+              rows={2}
+              placeholder="例如：适用于倒角盖梁顶层通长主筋，可调保护层与直径"
+              value={libraryDetailDescription}
+              onChange={(e) => setLibraryDetailMeta({ description: e.target.value })}
+            />
+          </div>
+        </div>
+      ) : null}
 
       <div className="section">
         <div className="section-title">对象信息</div>
@@ -277,10 +629,16 @@ function ItemInspector({ item }: { item: Item }) {
             ),
           )
         ) : (
-          <div className="muted">该对象没有暴露参数。可在节点图中添加「数值参数」或「控制点参数」节点。</div>
+          <div className="muted">
+            {isLibrary
+              ? '该对象没有暴露参数。可在节点图中添加「数值参数」或「控制点参数」节点。'
+              : '该钢筋大样没有可调参数。'}
+          </div>
         )}
         {params.length ? (
-          <div className="muted">参数来自节点图；控制点可在图形中直接拖动，修改后{ evaluationMode === 'auto' ? '立即重算。' : '等待运行。'}</div>
+          <div className="muted">
+            控制点可在图形中直接拖动，修改参数后{evaluationMode === 'auto' ? '立即重算。' : '等待运行。'}
+          </div>
         ) : null}
       </div>
 
@@ -295,13 +653,15 @@ function ItemInspector({ item }: { item: Item }) {
                 <div className="ref-card" key={node.id}>
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    <button
-                      className="icon-button"
-                      onClick={() => selectNode(node.id)}
-                      title="定位到节点图"
-                    >
-                      ↗
-                    </button>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(node.id)}
+                        title="定位到节点图"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
                   </div>
                   <div className="ref-card-fixed">构造线（固定）</div>
                 </div>
@@ -315,13 +675,15 @@ function ItemInspector({ item }: { item: Item }) {
                 <div className={`ref-card ${!validTarget ? 'is-unbound' : ''}`} key={node.id}>
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    <button
-                      className="icon-button"
-                      onClick={() => selectNode(node.id)}
-                      title="定位到节点图（可改显示名）"
-                    >
-                      ↗
-                    </button>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(node.id)}
+                        title="定位到节点图（可改显示名）"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
                   </div>
                   <select
                     className="ref-select"
@@ -355,13 +717,15 @@ function ItemInspector({ item }: { item: Item }) {
                 >
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    <button
-                      className="icon-button"
-                      onClick={() => selectNode(node.id)}
-                      title="定位到节点图（可多选前序钢筋组）"
-                    >
-                      ↗
-                    </button>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(node.id)}
+                        title="定位到节点图（可多选前序钢筋组）"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
                   </div>
                   <MultiSelect
                     options={rebarTargets.map((t) => ({ id: t.id, label: t.name }))}
@@ -390,13 +754,15 @@ function ItemInspector({ item }: { item: Item }) {
                 >
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    <button
-                      className="icon-button"
-                      onClick={() => selectNode(node.id)}
-                      title="定位到节点图（可改显示名）"
-                    >
-                      ↗
-                    </button>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(node.id)}
+                        title="定位到节点图（可改显示名）"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
                   </div>
                   <div className="ref-select-pair">
                     <select
@@ -454,13 +820,15 @@ function ItemInspector({ item }: { item: Item }) {
                 >
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    <button
-                      className="icon-button"
-                      onClick={() => selectNode(node.id)}
-                      title="定位到节点图（可改显示名）"
-                    >
-                      ↗
-                    </button>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(node.id)}
+                        title="定位到节点图（可改显示名）"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
                   </div>
                   <div className="ref-select-pair">
                     <select
@@ -517,8 +885,8 @@ function ItemInspector({ item }: { item: Item }) {
             <button
               key={issue.id}
               className={`issue-row ${issue.severity}`}
-              onClick={() => issue.nodeId && selectNode(issue.nodeId)}
-              disabled={!issue.nodeId}
+              onClick={() => isLibrary && issue.nodeId && selectNode(issue.nodeId)}
+              disabled={!isLibrary || !issue.nodeId}
             >
               <span className="issue-code">{issue.code}</span>
               <span>{issue.message}</span>
@@ -1600,30 +1968,91 @@ function CapBeamVirtualConstructionInspector({ item }: { item: Item }) {
 export function Inspector() {
   const appMode = useAppStore((s) => s.appMode);
   const capBeamEditing = useAppStore((s) => s.capBeamEditing);
+  const libraryEditing = useAppStore((s) => s.libraryEditing);
+  const libraryActiveTemplateId = useAppStore((s) => s.libraryActiveTemplateId);
+  const libraryDetailDirty = useAppStore((s) => s.libraryDetailDirty);
+  const saveLibraryDetail = useAppStore((s) => s.saveLibraryDetail);
   const items = useAppStore((s) => s.items);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectedNodeId = useAppStore((s) => s.selectedNodeId);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+
   const item = items.find((i) => i.id === selectedItemId);
   const node = item && selectedNodeId
     ? item.graph.nodes.find((n) => n.id === selectedNodeId)
     : undefined;
+  const isLibraryEdit = appMode === 'library' && libraryEditing;
+  const activeLibraryDetail = isLibraryEdit
+    ? items.find((i) => i.kind === 'rebar' && !i.simpleRebar)
+    : undefined;
 
   return (
-    <aside className="inspector-panel">
+    <aside className={`inspector-panel ${isLibraryEdit ? 'has-footer' : ''}`}>
       <div className="panel-head">
         <span>属性</span>
+        {isLibraryEdit && libraryDetailDirty ? (
+          <span className="badge pending">未保存</span>
+        ) : null}
       </div>
-      {item ? (
-        appMode === 'capbeam' && capBeamEditing && item.kind === 'construction' ? (
-          <CapBeamVirtualConstructionInspector item={item} />
-        ) : node ? (
-          <NodeInspector item={item} node={node} />
+      <div className="inspector-scroll">
+        {item ? (
+          item.kind === 'construction' && item.simpleContour ? (
+            <SimpleContourInspector item={item} />
+          ) : item.kind === 'rebar' && item.simpleRebar ? (
+            <SimpleRebarInspector item={item} />
+          ) : appMode === 'capbeam' && capBeamEditing && item.kind === 'construction' ? (
+            <CapBeamVirtualConstructionInspector item={item} />
+          ) : appMode === 'library' && node ? (
+            <NodeInspector item={item} node={node} />
+          ) : (
+            <ItemInspector item={item} />
+          )
         ) : (
-          <ItemInspector item={item} />
-        )
-      ) : (
-        <div className="empty-hint">选择一个对象</div>
-      )}
+          <div className="empty-hint">选择一个对象</div>
+        )}
+      </div>
+      {isLibraryEdit ? (
+        <div className="inspector-footer">
+          <button
+            type="button"
+            className={`inspector-save-btn ${
+              libraryDetailDirty ? 'run-button hot' : 'primary-cta-btn'
+            }`}
+            disabled={savingTemplate || !activeLibraryDetail}
+            onClick={async () => {
+              setSavingTemplate(true);
+              try {
+                await saveLibraryDetail(false);
+              } finally {
+                setSavingTemplate(false);
+              }
+            }}
+          >
+            {savingTemplate ? '保存中…' : libraryActiveTemplateId ? '保存大样' : '保存到库'}
+          </button>
+          {libraryActiveTemplateId ? (
+            <button
+              type="button"
+              className="ghost-button inspector-saveas-btn"
+              disabled={savingTemplate || !activeLibraryDetail}
+              onClick={async () => {
+                const defaultName = `${activeLibraryDetail?.name ?? '大样'} 副本`;
+                const nextName = window.prompt('另存为新大样名称：', defaultName);
+                if (nextName && nextName.trim()) {
+                  setSavingTemplate(true);
+                  try {
+                    await saveLibraryDetail(true, nextName.trim());
+                  } finally {
+                    setSavingTemplate(false);
+                  }
+                }
+              }}
+            >
+              另存为
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </aside>
   );
 }

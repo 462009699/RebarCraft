@@ -122,12 +122,24 @@ export type GraphNodeData = {
 export type GraphNode = Node<GraphNodeData>;
 export type GraphEdge = Edge;
 
+export interface PolygonContourData {
+  vertices: Vec2[];
+}
+
+export interface PolylineRebarData {
+  vertices: Vec2[];
+  diameter: number;
+  closed?: boolean;
+}
+
 export interface Item {
   id: string;
   kind: 'construction' | 'rebar';
   name: string;
   color?: string;
   visible: boolean;
+  simpleContour?: PolygonContourData;
+  simpleRebar?: PolylineRebarData;
   graph: {
     nodes: GraphNode[];
     edges: GraphEdge[];

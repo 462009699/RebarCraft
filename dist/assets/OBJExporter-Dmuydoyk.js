@@ -1,4 +1,4 @@
-import{V as B,d as W,s as N,t as P}from"./capbeam3dThree-BVYNxu3F.js";import"./index-BbqhZxO5.js";class C{parse(j){let r="",u=0,v=0,A=0;const o=new B,g=new W,d=new B,M=new N,y=[];function w(e){let m=0,x=0,l=0;const f=e.geometry,t=new P,i=f.getAttribute("position"),s=f.getAttribute("normal"),p=f.getAttribute("uv"),V=f.getIndex();if(r+="o "+e.name+`
+import{V as B,d as W,s as N,t as P}from"./capbeam3dThree-BoFzmLTm.js";import"./index-DLvrzNQy.js";class C{parse(j){let r="",u=0,v=0,A=0;const o=new B,g=new W,d=new B,M=new N,y=[];function w(e){let m=0,x=0,l=0;const f=e.geometry,t=new P,i=f.getAttribute("position"),s=f.getAttribute("normal"),p=f.getAttribute("uv"),V=f.getIndex();if(r+="o "+e.name+`
 `,e.material&&e.material.name&&(r+="usemtl "+e.material.name+`
 `),i!==void 0)for(let n=0,a=i.count;n<a;n++,m++)o.fromBufferAttribute(i,n),o.applyMatrix4(e.matrixWorld),r+="v "+o.x+" "+o.y+" "+o.z+`
 `;if(p!==void 0)for(let n=0,a=p.count;n<a;n++,l++)M.fromBufferAttribute(p,n),r+="vt "+M.x+" "+M.y+`

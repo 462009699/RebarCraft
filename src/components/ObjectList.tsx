@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useAppStore } from '../store';
-import { saveItemToLibrary } from '../templates';
 import type { Item } from '../model';
 
 export function ObjectList() {
@@ -11,9 +10,6 @@ export function ObjectList() {
   const dirty = useAppStore((s) => s.dirty);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectItem = useAppStore((s) => s.selectItem);
-  const openGraph = useAppStore((s) => s.openGraph);
-  const addRebarGroup = useAppStore((s) => s.addRebarGroup);
-  const showToast = useAppStore((s) => s.showToast);
   const deleteItem = useAppStore((s) => s.deleteItem);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
   const reorderItems = useAppStore((s) => s.reorderItems);
@@ -38,15 +34,6 @@ export function ObjectList() {
         return Array.isArray(ids) && ids.includes(item.id);
       }),
     ).length;
-
-  const saveToLibrary = async (item: Item) => {
-    try {
-      const meta = await saveItemToLibrary(item.id);
-      showToast(`已保存到模板库：${meta.name}`);
-    } catch (e) {
-      showToast(`保存模板失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
 
   const renderItem = (item: Item) => {
     const result = results[item.id];
@@ -102,16 +89,12 @@ export function ObjectList() {
           setDropTarget(null);
         }}
         onClick={() => selectItem(item.id)}
-        onDoubleClick={() => {
-          if (item.kind === 'construction' && appMode === 'capbeam' && capBeamEditing) return;
-          openGraph(item.id);
-        }}
         title={
           item.kind === 'construction'
             ? appMode === 'capbeam' && capBeamEditing
               ? '盖梁参数化轮廓（在右侧修改尺寸）'
-              : '构造线（固定第一项）'
-            : '双击编辑节点图 · 拖动调整顺序'
+              : '选中后可在画布拖动顶点或增删顶点'
+            : '选中后在右侧调整参数 · 拖动调整先后顺序'
         }
       >
         <span
@@ -126,7 +109,9 @@ export function ObjectList() {
                 ? capBeamEditing.kind === 'skeleton'
                   ? '参数化立面轮廓'
                   : '参数化截面轮廓'
-                : '闭合外轮廓'
+                : item.simpleContour
+                  ? `${item.simpleContour.vertices.length} 个顶点 · 闭合外轮廓`
+                  : '闭合外轮廓'
               : `${count ?? 0} 根钢筋`}
             {referenced ? ` · 被引用 ${referenced}` : ''}
           </span>
@@ -147,28 +132,16 @@ export function ObjectList() {
           {item.visible ? '◉' : '○'}
         </button>
         {item.kind === 'rebar' ? (
-          <>
-            <button
-              className="icon-button"
-              title="保存到钢筋模板库"
-              onClick={(e) => {
-                e.stopPropagation();
-                void saveToLibrary(item);
-              }}
-            >
-              ↓
-            </button>
-            <button
-              className="icon-button danger"
-              title="删除钢筋组"
-              onClick={(e) => {
-                e.stopPropagation();
-                deleteItem(item.id);
-              }}
-            >
-              ×
-            </button>
-          </>
+          <button
+            className="icon-button danger"
+            title="删除钢筋组"
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteItem(item.id);
+            }}
+          >
+            ×
+          </button>
         ) : null}
       </div>
     );
@@ -187,18 +160,15 @@ export function ObjectList() {
           <span>{groups.length}</span>
         </div>
         {groups.map(renderItem)}
-        {!groups.length ? <div className="empty-hint">还没有钢筋组</div> : null}
+        {!groups.length ? <div className="empty-hint">还没有钢筋组，请从大样库导入</div> : null}
       </div>
       <div className="object-footer">
-        <button className="add-group-button" onClick={addRebarGroup}>
-          + 新建钢筋组
-        </button>
         <button
-          className="import-group-button"
+          className="import-group-button single-import-cta"
           onClick={openTemplates}
-          title="打开钢筋模板库（导入 / 上传 / 下载 / 删除）"
+          title="从钢筋大样库选择并导入钢筋"
         >
-          导入模板
+          + 从大样库导入钢筋
         </button>
       </div>
     </aside>

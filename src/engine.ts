@@ -2,22 +2,26 @@ import {
   CLOSE_TOL,
   NodeError,
   type Construction,
+  type Curve,
   type EvalContext,
   type GraphEdge,
   type GraphNode,
   type Item,
   type ItemResult,
   type Issue,
+  type Loop,
   type Rebar,
   type Severity,
 } from './model';
 import { getNodeDef, getNodeInputs } from './nodes';
 import {
   arcCount,
+  dist,
   isChainContinuous,
   isLoopClosed,
   loopArea,
   loopSelfIntersects,
+  normalizeLoop,
   pointInLoop,
   sameChain,
   sampleChain,
@@ -292,6 +296,95 @@ function evaluateItem(
     constructionResult?.valid && constructionResult.construction
       ? constructionResult.construction
       : undefined;
+
+  if (item.kind === 'construction' && item.simpleContour) {
+    const verts = item.simpleContour.vertices;
+    if (verts.length < 3) {
+      add('error', 'C01', '外轮廓至少需要 3 个顶点');
+      return {
+        itemId: item.id,
+        issues,
+        valid: false,
+        evaluated: true,
+      };
+    }
+    const curves: Curve[] = verts.map((p0, i) => ({
+      kind: 'line',
+      p0: { x: p0.x, y: p0.y },
+      p1: { x: verts[(i + 1) % verts.length].x, y: verts[(i + 1) % verts.length].y },
+    }));
+    const rawLoop: Loop = { curves };
+    const outer = Math.abs(loopArea(rawLoop)) > 1e-6 ? normalizeLoop(rawLoop) : rawLoop;
+    const c: Construction = { outer };
+    validateConstruction(c, item.id, add);
+    const hasError = issues.some((i) => i.severity === 'error');
+    return {
+      itemId: item.id,
+      construction: c,
+      issues,
+      valid: !hasError,
+      evaluated: true,
+    };
+  }
+
+  if (item.kind === 'rebar' && item.simpleRebar) {
+    const { vertices, diameter, closed } = item.simpleRebar;
+    if (vertices.length < 2) {
+      add('error', 'R01', '测试钢筋至少需要 2 个顶点');
+      return {
+        itemId: item.id,
+        issues,
+        valid: false,
+        evaluated: true,
+      };
+    }
+    const isClosed = Boolean(closed && vertices.length >= 3);
+    const curves: Curve[] = [];
+    for (let i = 0; i < vertices.length - 1; i++) {
+      curves.push({
+        kind: 'line',
+        p0: { x: vertices[i].x, y: vertices[i].y },
+        p1: { x: vertices[i + 1].x, y: vertices[i + 1].y },
+      });
+    }
+    if (isClosed) {
+      curves.push({
+        kind: 'line',
+        p0: { x: vertices[vertices.length - 1].x, y: vertices[vertices.length - 1].y },
+        p1: { x: vertices[0].x, y: vertices[0].y },
+      });
+    }
+    const rebar: Rebar = {
+      id: `${item.id}:0`,
+      chain: { curves, closed: isClosed },
+      diameter: Number(diameter) || 16,
+      index: 0,
+    };
+    if (!(rebar.diameter > 0)) {
+      add('error', 'R02', '测试钢筋直径必须大于 0');
+    }
+    for (const c of curves) {
+      if (c.kind === 'line' && dist(c.p0, c.p1) < 1e-6) {
+        add('error', 'R01', '测试钢筋存在零长度线段');
+        break;
+      }
+    }
+    if (construction) {
+      const pts = sampleChain(rebar.chain);
+      const outside = pts.some((p) => !pointInLoop(p, construction.outer, 1.0));
+      if (outside) {
+        add('warning', 'R03', '测试钢筋超出构造线外轮廓', undefined, rebar.id);
+      }
+    }
+    const hasError = issues.some((i) => i.severity === 'error');
+    return {
+      itemId: item.id,
+      rebars: [rebar],
+      issues,
+      valid: !hasError,
+      evaluated: true,
+    };
+  }
 
   const ctx: EvalContext = {
     item,

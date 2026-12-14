@@ -1,49 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
 import {
-  deleteTemplate,
-  downloadTemplateFile,
   fetchTemplate,
+  listTemplateGroups,
   listTemplates,
-  readTemplateFile,
-  renameTemplate,
-  reorderTemplates,
-  saveTemplate,
   type TemplateMeta,
+  type TemplatePreview,
 } from '../templates';
-
-function formatTime(iso: string): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+import { getOrComputePreview } from '../templatePreview';
+import { RebarPreviewSvg } from './RebarPreviewSvg';
 
 export function TemplateLibrary() {
   const open = useAppStore((s) => s.templatesOpen);
   const close = useAppStore((s) => s.closeTemplates);
   const importRebarGroup = useAppStore((s) => s.importRebarGroup);
   const showToast = useAppStore((s) => s.showToast);
+
   const [list, setList] = useState<TemplateMeta[]>([]);
+  const [groups, setGroups] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{
-    id: string;
-    place: 'before' | 'after';
-  } | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [groupFilter, setGroupFilter] = useState<string>('__all__');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, TemplatePreview | null>>({});
 
   const refresh = async () => {
     setLoading(true);
     setError(null);
     try {
-      setList(await listTemplates());
+      const [templates, groupList] = await Promise.all([
+        listTemplates(),
+        listTemplateGroups(),
+      ]);
+      setList(templates);
+      setGroups(groupList);
+      setSelectedId((cur) =>
+        cur && templates.some((t) => t.id === cur) ? cur : templates[0]?.id ?? null,
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -54,29 +49,92 @@ export function TemplateLibrary() {
   useEffect(() => {
     if (open) {
       setQuery('');
-      setRenamingId(null);
+      setGroupFilter('__all__');
       void refresh();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !list.length) return;
+    let cancelled = false;
+    const initial: Record<string, TemplatePreview | null> = {};
+    for (const meta of list) {
+      if (meta.preview?.rebars?.length) {
+        initial[meta.id] = meta.preview;
+      }
+    }
+    if (Object.keys(initial).length) {
+      setPreviews((prev) => ({ ...initial, ...prev }));
+    }
+
+    (async () => {
+      for (const meta of list) {
+        if (cancelled) break;
+        if (meta.preview?.rebars?.length) continue;
+        const computed = await getOrComputePreview(meta);
+        if (!cancelled) {
+          setPreviews((prev) =>
+            prev[meta.id] === undefined ? { ...prev, [meta.id]: computed } : prev,
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, list]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (renamingId) setRenamingId(null);
-        else close();
-      }
+      if (e.key === 'Escape') close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, close, renamingId]);
+  }, [open, close]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return list.filter((meta) => {
+      const g = (meta.group ?? '').trim();
+      if (groupFilter === '__ungrouped__') {
+        if (g !== '') return false;
+      } else if (groupFilter !== '__all__') {
+        if (g !== groupFilter) return false;
+      }
+      if (!q) return true;
+      const paramHit = (meta.exposedParams ?? []).some((p) =>
+        p.label.toLowerCase().includes(q),
+      );
+      return (
+        meta.name.toLowerCase().includes(q) ||
+        g.toLowerCase().includes(q) ||
+        (meta.description ?? '').toLowerCase().includes(q) ||
+        paramHit
+      );
+    });
+  }, [list, groupFilter, query]);
+
+  useEffect(() => {
+    if (!visible.length) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !visible.some((v) => v.id === selectedId)) {
+      setSelectedId(visible[0].id);
+    }
+  }, [visible, selectedId]);
 
   if (!open) return null;
 
-  const visible = list.filter((meta) =>
-    !query.trim() ? true : meta.name.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const selectedMeta = visible.find((m) => m.id === selectedId) ?? null;
+  const selectedPreview = selectedMeta
+    ? selectedMeta.preview?.rebars?.length
+      ? selectedMeta.preview
+      : previews[selectedMeta.id] ?? null
+    : null;
+  const ungroupedCount = list.filter((t) => !(t.group ?? '').trim()).length;
 
   const doImport = async (meta: TemplateMeta) => {
     setBusyId(meta.id);
@@ -84,87 +142,9 @@ export function TemplateLibrary() {
       const template = await fetchTemplate(meta.id);
       if (importRebarGroup(template)) close();
     } catch (e) {
-      showToast(`导入模板失败：${e instanceof Error ? e.message : String(e)}`);
+      showToast(`导入大样失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusyId(null);
-    }
-  };
-
-  const doDownload = async (meta: TemplateMeta) => {
-    setBusyId(meta.id);
-    try {
-      const template = await fetchTemplate(meta.id);
-      downloadTemplateFile(template);
-      showToast(`已下载模板「${meta.name}」`);
-    } catch (e) {
-      showToast(`下载模板失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const doDelete = async (meta: TemplateMeta) => {
-    if (!window.confirm(`确定从模板库删除「${meta.name}」吗？`)) return;
-    setBusyId(meta.id);
-    try {
-      await deleteTemplate(meta.id);
-      showToast(`已删除模板「${meta.name}」`);
-      await refresh();
-    } catch (e) {
-      showToast(`删除模板失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const doUpload = async (file: File) => {
-    try {
-      const payload = await readTemplateFile(file);
-      const meta = await saveTemplate(payload);
-      showToast(`已上传模板「${meta.name}」`);
-      await refresh();
-    } catch (e) {
-      showToast(`上传模板失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const commitRename = async () => {
-    const id = renamingId;
-    if (!id) return;
-    const name = renameValue.trim();
-    const current = list.find((item) => item.id === id);
-    setRenamingId(null);
-    if (!name || (current && current.name === name)) return;
-    try {
-      await renameTemplate(id, name);
-      showToast(`模板已重命名为「${name}」`);
-      await refresh();
-    } catch (e) {
-      showToast(`重命名失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  const handleDrop = async (targetId: string, place: 'before' | 'after') => {
-    if (!dragId || dragId === targetId) return;
-    const ids = list.map((meta) => meta.id);
-    const rest = ids.filter((id) => id !== dragId);
-    const targetIndex = rest.indexOf(targetId);
-    if (targetIndex < 0) return;
-    const insertIndex = targetIndex + (place === 'after' ? 1 : 0);
-    const nextIds = [...rest.slice(0, insertIndex), dragId, ...rest.slice(insertIndex)];
-    const byId = new Map(list.map((meta) => [meta.id, meta]));
-    setList(
-      nextIds
-        .map((id) => byId.get(id))
-        .filter((meta): meta is TemplateMeta => Boolean(meta)),
-    );
-    setDragId(null);
-    setDropTarget(null);
-    try {
-      await reorderTemplates(nextIds);
-    } catch (e) {
-      showToast(`调整顺序失败：${e instanceof Error ? e.message : String(e)}`);
-      await refresh();
     }
   };
 
@@ -175,12 +155,12 @@ export function TemplateLibrary() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="template-dialog">
+      <div className="template-dialog template-picker-dialog">
         <div className="template-dialog-head">
           <div>
-            <div className="template-dialog-title">钢筋模板库</div>
+            <div className="template-dialog-title">从钢筋大样库导入</div>
             <div className="template-dialog-sub">
-              保存在服务端，可导入、上传、下载、重命名、拖动排序或删除模板
+              选择标准钢筋大样，预览大致形状与可调参数后直接导入到当前工程（如需新建或修改大样结构，请到入口「钢筋大样库」）
             </div>
           </div>
           <button className="icon-button" onClick={close} title="关闭">
@@ -188,149 +168,193 @@ export function TemplateLibrary() {
           </button>
         </div>
 
-        <div className="template-toolbar">
-          <input
-            className="template-search"
-            placeholder="搜索模板名称…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <span className="muted">
-            {loading
-              ? '加载中…'
-              : query.trim()
-                ? `${visible.length} / ${list.length} 个模板`
-                : `共 ${list.length} 个模板`}
-          </span>
-          <button className="ghost-button" onClick={() => fileRef.current?.click()}>
-            上传模板
-          </button>
-          <button className="ghost-button" onClick={() => void refresh()} disabled={loading}>
-            刷新
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden-file"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (file) await doUpload(file);
-              e.target.value = '';
-            }}
-          />
+        <div className="template-picker-filters">
+          <div className="template-toolbar">
+            <input
+              className="template-search"
+              placeholder="搜索大样名称、分组、说明或参数…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <span className="muted">
+              {loading
+                ? '加载中…'
+                : visible.length !== list.length
+                  ? `${visible.length} / ${list.length} 个大样`
+                  : `共 ${list.length} 个大样`}
+            </span>
+            <button className="ghost-button" onClick={() => void refresh()} disabled={loading}>
+              刷新
+            </button>
+          </div>
+
+          <div className="group-chip-strip picker-chips">
+            <button
+              type="button"
+              className={`group-chip ${groupFilter === '__all__' ? 'is-active' : ''}`}
+              onClick={() => setGroupFilter('__all__')}
+            >
+              全部 ({list.length})
+            </button>
+            {groups.map((g) => {
+              const cnt = list.filter((t) => (t.group ?? '').trim() === g).length;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  className={`group-chip ${groupFilter === g ? 'is-active' : ''}`}
+                  onClick={() => setGroupFilter(g)}
+                >
+                  {g} ({cnt})
+                </button>
+              );
+            })}
+            {ungroupedCount > 0 ? (
+              <button
+                type="button"
+                className={`group-chip ${groupFilter === '__ungrouped__' ? 'is-active' : ''}`}
+                onClick={() => setGroupFilter('__ungrouped__')}
+              >
+                未分组 ({ungroupedCount})
+              </button>
+            ) : null}
+          </div>
         </div>
 
-        <div className="template-list">
-          {error ? <div className="template-error">模板库加载失败：{error}</div> : null}
-          {!error && !loading && !list.length ? (
-            <div className="empty-hint">
-              模板库为空。可在钢筋组属性栏点击「保存模板」，或上传本地模板文件。
+        <div className="template-picker-body">
+          <div className="template-grid-pane">
+            {error ? <div className="template-error">大样库加载失败：{error}</div> : null}
+            {!error && !loading && !list.length ? (
+              <div className="empty-hint">大样库为空，请先在入口「钢筋大样库」中添加大样。</div>
+            ) : null}
+            {!error && list.length > 0 && !visible.length ? (
+              <div className="empty-hint">没有匹配的大样</div>
+            ) : null}
+
+            <div className="template-card-grid">
+              {visible.map((meta) => {
+                const isSelected = meta.id === selectedId;
+                const preview = meta.preview?.rebars?.length
+                  ? meta.preview
+                  : previews[meta.id] ?? null;
+                const paramCount = meta.exposedParams?.length ?? 0;
+                return (
+                  <button
+                    key={meta.id}
+                    type="button"
+                    className={`template-card ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => setSelectedId(meta.id)}
+                    onDoubleClick={() => void doImport(meta)}
+                  >
+                    <div className="template-card-thumb">
+                      <RebarPreviewSvg
+                        preview={preview}
+                        color={meta.color ?? '#f97316'}
+                        emptyText={previews[meta.id] === undefined ? '生成预览…' : '需绑定引用'}
+                      />
+                    </div>
+                    <div className="template-card-info">
+                      <div className="template-card-title-row">
+                        <span
+                          className="template-card-dot"
+                          style={{ background: meta.color ?? '#f97316' }}
+                        />
+                        <span className="template-card-name">{meta.name}</span>
+                      </div>
+                      <div className="template-card-meta">
+                        <span className="template-group-badge">
+                          {meta.group ? meta.group : '未分组'}
+                        </span>
+                        <span>{paramCount} 个可调参数</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          ) : null}
-          {!error && list.length > 0 && !visible.length ? (
-            <div className="empty-hint">没有匹配的模板</div>
-          ) : null}
-          {visible.map((meta) => (
-            <div
-              className={`template-row ${dragId === meta.id ? 'is-dragging' : ''} ${
-                dropTarget?.id === meta.id ? `drop-${dropTarget.place}` : ''
-              }`}
-              key={meta.id}
-              draggable={renamingId !== meta.id}
-              onDragStart={(e) => {
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', meta.id);
-                setDragId(meta.id);
-              }}
-              onDragEnd={() => {
-                setDragId(null);
-                setDropTarget(null);
-              }}
-              onDragOver={(e) => {
-                if (!dragId || dragId === meta.id) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                const rect = e.currentTarget.getBoundingClientRect();
-                const place: 'before' | 'after' =
-                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                if (!dropTarget || dropTarget.id !== meta.id || dropTarget.place !== place) {
-                  setDropTarget({ id: meta.id, place });
-                }
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                void handleDrop(meta.id, dropTarget?.id === meta.id ? dropTarget.place : 'after');
-              }}
-            >
-              <span className="template-drag" title="拖动调整顺序">
-                ⠿
-              </span>
-              <span
-                className="template-color"
-                style={{ background: meta.color ?? '#f97316' }}
-              />
-              <div className="template-main">
-                {renamingId === meta.id ? (
-                  <input
-                    className="template-rename-input"
-                    value={renameValue}
-                    autoFocus
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onBlur={() => void commitRename()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void commitRename();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setRenamingId(null);
-                      }
-                    }}
+          </div>
+
+          <div className="template-detail-pane">
+            {selectedMeta ? (
+              <>
+                <div className="template-detail-preview">
+                  <RebarPreviewSvg
+                    preview={selectedPreview}
+                    color={selectedMeta.color ?? '#f97316'}
+                    emptyText="该大样需在导入后绑定工程对象生成形状"
                   />
-                ) : (
-                  <div className="template-name">{meta.name}</div>
-                )}
-                <div className="template-meta">
-                  {meta.nodeCount} 个节点
-                  {meta.updatedAt ? ` · ${formatTime(meta.updatedAt)}` : ''}
                 </div>
-              </div>
-              <div className="template-actions">
-                <button
-                  className="ghost-button"
-                  disabled={busyId === meta.id}
-                  onClick={() => void doImport(meta)}
-                >
-                  导入
-                </button>
-                <button
-                  className="ghost-button"
-                  disabled={busyId === meta.id}
-                  onClick={() => void doDownload(meta)}
-                >
-                  下载
-                </button>
-                <button
-                  className="ghost-button"
-                  disabled={busyId === meta.id}
-                  onClick={() => {
-                    setRenamingId(meta.id);
-                    setRenameValue(meta.name);
-                  }}
-                >
-                  重命名
-                </button>
-                <button
-                  className="ghost-button danger"
-                  disabled={busyId === meta.id}
-                  onClick={() => void doDelete(meta)}
-                >
-                  删除
-                </button>
-              </div>
-            </div>
-          ))}
+
+                <div className="template-detail-header">
+                  <span
+                    className="template-card-dot"
+                    style={{ background: selectedMeta.color ?? '#f97316' }}
+                  />
+                  <h3>{selectedMeta.name}</h3>
+                  <span className="template-group-badge">
+                    {selectedMeta.group ? selectedMeta.group : '未分组'}
+                  </span>
+                </div>
+
+                {selectedMeta.description ? (
+                  <p className="template-detail-desc">{selectedMeta.description}</p>
+                ) : null}
+
+                <div className="template-detail-section">
+                  <div className="template-detail-label">
+                    可调整参数 ({selectedMeta.exposedParams?.length ?? 0})
+                  </div>
+                  {selectedMeta.exposedParams?.length ? (
+                    <div className="template-param-list">
+                      {selectedMeta.exposedParams.map((p, idx) => (
+                        <div className="template-param-item" key={`${p.key}_${idx}`}>
+                          <span className="template-param-name">{p.label}</span>
+                          <span className="template-param-val">
+                            {p.kind === 'point'
+                              ? `可画布拖拽 (${Math.round(p.x)}, ${Math.round(p.y)})`
+                              : `${p.value} ${p.unit}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="muted">无需额外手动参数</div>
+                  )}
+                </div>
+
+                <div className="template-detail-section">
+                  <div className="template-detail-label">
+                    依赖与引用 ({selectedMeta.refSummary?.length ?? 0})
+                  </div>
+                  {selectedMeta.refSummary?.length ? (
+                    <div className="template-ref-list">
+                      {selectedMeta.refSummary.map((r, idx) => (
+                        <span className="template-ref-pill" key={`${r.kind}_${idx}`}>
+                          {r.label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="muted">无外部依赖</div>
+                  )}
+                </div>
+
+                <div className="template-detail-cta">
+                  <button
+                    type="button"
+                    className="primary-cta-btn"
+                    style={{ width: '100%' }}
+                    disabled={busyId === selectedMeta.id}
+                    onClick={() => void doImport(selectedMeta)}
+                  >
+                    {busyId === selectedMeta.id ? '导入中…' : '导入到当前工程'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="empty-hint">请从左侧选择一个钢筋大样查看详情</div>
+            )}
+          </div>
         </div>
 
         <div className="template-dialog-foot">

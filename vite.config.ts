@@ -5,10 +5,92 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 const TEMPLATE_DIR = path.resolve(process.cwd(), 'templates');
+const META_FILE = path.join(TEMPLATE_DIR, '_meta.json');
+const DEFAULT_GROUPS = ['骨架主筋', '斜筋/弯起筋', '箍筋', '其他大样'];
 const MAX_BODY = 5 * 1024 * 1024;
 
 function ensureTemplateDir() {
   fs.mkdirSync(TEMPLATE_DIR, { recursive: true });
+}
+
+function readMetaGroups(): string[] {
+  ensureTemplateDir();
+  if (!fs.existsSync(META_FILE)) return [...DEFAULT_GROUPS];
+  try {
+    const data = JSON.parse(fs.readFileSync(META_FILE, 'utf8'));
+    if (Array.isArray(data?.groups)) {
+      return Array.from(
+        new Set(
+          data.groups
+            .map((g: unknown) => String(g ?? '').trim())
+            .filter(Boolean),
+        ),
+      );
+    }
+  } catch {
+    // 损坏时回退默认分组
+  }
+  return [...DEFAULT_GROUPS];
+}
+
+function writeMetaGroups(groups: string[]) {
+  ensureTemplateDir();
+  const clean = Array.from(new Set(groups.map((g) => g.trim()).filter(Boolean)));
+  fs.writeFileSync(META_FILE, JSON.stringify({ groups: clean }, null, 2), 'utf8');
+  return clean;
+}
+
+function getGroups(): string[] {
+  const base = readMetaGroups();
+  const set = new Set<string>(base);
+  for (const item of listTemplates()) {
+    const g = String(item.group ?? '').trim();
+    if (g) set.add(g);
+  }
+  return Array.from(set);
+}
+
+function extractMetaFields(graph: any) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const exposedParams: Array<Record<string, unknown>> = [];
+  const refSummary: Array<{ kind: string; label: string }> = [];
+
+  for (const n of nodes) {
+    const kind = String(n?.data?.kind ?? '');
+    const props = n?.data?.props ?? {};
+    if (kind === 'param.number' && props.exposed !== false) {
+      exposedParams.push({
+        kind: 'number',
+        key: String(props.key ?? ''),
+        label: String(props.label ?? props.key ?? '参数'),
+        value: Number(props.value ?? 0),
+        unit: String(props.unit ?? 'mm'),
+      });
+    } else if (kind === 'param.point' && props.exposed !== false) {
+      exposedParams.push({
+        kind: 'point',
+        key: String(props.key ?? ''),
+        label: String(props.label ?? props.key ?? '控制点'),
+        x: Number(props.x ?? 0),
+        y: Number(props.y ?? 0),
+        unit: String(props.unit ?? 'mm'),
+      });
+    } else if (kind.startsWith('ref.')) {
+      const customLabel = String(props.label ?? '').trim();
+      let label = customLabel;
+      if (!label) {
+        if (kind === 'ref.construction') label = '依赖外轮廓';
+        else if (kind === 'ref.rebarGroup') label = '引用前序钢筋组';
+        else if (kind === 'ref.rebarGroups') label = '引用多个钢筋组';
+        else if (kind === 'ref.param') label = '引用前序参数';
+        else if (kind === 'ref.point') label = '引用前序控制点';
+        else label = kind;
+      }
+      refSummary.push({ kind, label });
+    }
+  }
+
+  return { exposedParams, refSummary };
 }
 
 function sendJson(res: any, status: number, data: unknown) {
@@ -35,22 +117,33 @@ function readBody(req: any): Promise<string> {
   });
 }
 
+function buildMetaFromRecord(id: string, data: any) {
+  const { exposedParams, refSummary } = extractMetaFields(data.graph);
+  return {
+    id,
+    name: String(data.name ?? '未命名大样'),
+    color: typeof data.color === 'string' ? data.color : undefined,
+    group: typeof data.group === 'string' ? data.group.trim() : '',
+    description: typeof data.description === 'string' ? data.description : '',
+    nodeCount: Array.isArray(data.graph?.nodes) ? data.graph.nodes.length : 0,
+    order: Number.isFinite(Number(data.order)) ? Number(data.order) : 0,
+    exposedParams,
+    refSummary,
+    preview: data.preview && typeof data.preview === 'object' ? data.preview : undefined,
+    createdAt: String(data.createdAt ?? ''),
+    updatedAt: String(data.updatedAt ?? data.createdAt ?? ''),
+  };
+}
+
 function listTemplates() {
   ensureTemplateDir();
   const list: Array<Record<string, unknown>> = [];
   for (const file of fs.readdirSync(TEMPLATE_DIR)) {
-    if (!file.endsWith('.json')) continue;
+    if (!file.endsWith('.json') || file.startsWith('_')) continue;
     try {
       const data = JSON.parse(fs.readFileSync(path.join(TEMPLATE_DIR, file), 'utf8'));
-      list.push({
-        id: String(data.id ?? file.replace(/\.json$/, '')),
-        name: String(data.name ?? '未命名模板'),
-        color: typeof data.color === 'string' ? data.color : undefined,
-        nodeCount: Array.isArray(data.graph?.nodes) ? data.graph.nodes.length : 0,
-        order: Number.isFinite(Number(data.order)) ? Number(data.order) : 0,
-        createdAt: String(data.createdAt ?? ''),
-        updatedAt: String(data.updatedAt ?? data.createdAt ?? ''),
-      });
+      const id = String(data.id ?? file.replace(/\.json$/, ''));
+      list.push(buildMetaFromRecord(id, data));
     } catch {
       // 跳过损坏的模板文件
     }
@@ -74,6 +167,63 @@ async function handleTemplateRequest(req: any, res: any) {
       return;
     }
 
+    if (req.method === 'GET' && parts.length === 1 && parts[0] === 'groups') {
+      sendJson(res, 200, { groups: getGroups() });
+      return;
+    }
+
+    if (req.method === 'PUT' && parts.length === 1 && parts[0] === 'groups') {
+      const parsed = JSON.parse(await readBody(req));
+      const rawGroups = Array.isArray(parsed?.groups)
+        ? parsed.groups.map((g: unknown) => String(g ?? '').trim()).filter(Boolean)
+        : readMetaGroups();
+      writeMetaGroups(rawGroups);
+
+      const rename = parsed?.rename;
+      const deleteGroup = typeof parsed?.deleteGroup === 'string' ? parsed.deleteGroup.trim() : '';
+
+      if (rename && typeof rename.from === 'string' && typeof rename.to === 'string') {
+        const from = rename.from.trim();
+        const to = rename.to.trim();
+        if (from && to && from !== to) {
+          for (const file of fs.readdirSync(TEMPLATE_DIR)) {
+            if (!file.endsWith('.json') || file.startsWith('_')) continue;
+            const targetFile = path.join(TEMPLATE_DIR, file);
+            try {
+              const data = JSON.parse(fs.readFileSync(targetFile, 'utf8'));
+              if (String(data.group ?? '').trim() === from) {
+                data.group = to;
+                data.updatedAt = new Date().toISOString();
+                fs.writeFileSync(targetFile, JSON.stringify(data, null, 2), 'utf8');
+              }
+            } catch {
+              // ignore corrupted file
+            }
+          }
+        }
+      }
+
+      if (deleteGroup) {
+        for (const file of fs.readdirSync(TEMPLATE_DIR)) {
+          if (!file.endsWith('.json') || file.startsWith('_')) continue;
+          const targetFile = path.join(TEMPLATE_DIR, file);
+          try {
+            const data = JSON.parse(fs.readFileSync(targetFile, 'utf8'));
+            if (String(data.group ?? '').trim() === deleteGroup) {
+              data.group = '';
+              data.updatedAt = new Date().toISOString();
+              fs.writeFileSync(targetFile, JSON.stringify(data, null, 2), 'utf8');
+            }
+          } catch {
+            // ignore corrupted file
+          }
+        }
+      }
+
+      sendJson(res, 200, { groups: getGroups() });
+      return;
+    }
+
     if (req.method === 'POST' && parts.length === 0) {
       const parsed = JSON.parse(await readBody(req));
       if (
@@ -82,39 +232,38 @@ async function handleTemplateRequest(req: any, res: any) {
         !Array.isArray(parsed.graph.nodes) ||
         !Array.isArray(parsed.graph.edges)
       ) {
-        sendJson(res, 400, { error: '模板数据不完整' });
+        sendJson(res, 400, { error: '大样数据不完整' });
         return;
       }
       const id = randomUUID();
       const now = new Date().toISOString();
-      const name = String(parsed.name ?? '').trim() || '未命名模板';
+      const name = String(parsed.name ?? '').trim() || '未命名大样';
+      const group = typeof parsed.group === 'string' ? parsed.group.trim() : '';
+      const description = typeof parsed.description === 'string' ? parsed.description : '';
       const nextOrder =
         listTemplates().reduce((max, item) => Math.max(max, Number(item.order ?? 0)), -1) + 1;
-      const record = {
+      const record: Record<string, unknown> = {
         version: 1,
         kind: 'rebar-group',
         id,
         name,
         color: typeof parsed.color === 'string' ? parsed.color : undefined,
+        group,
+        description,
         graph: parsed.graph,
         order: nextOrder,
         createdAt: now,
         updatedAt: now,
       };
+      if (parsed.preview && typeof parsed.preview === 'object') {
+        record.preview = parsed.preview;
+      }
       fs.writeFileSync(
         path.join(TEMPLATE_DIR, `${id}.json`),
         JSON.stringify(record, null, 2),
         'utf8',
       );
-      sendJson(res, 200, {
-        id,
-        name,
-        color: record.color,
-        nodeCount: record.graph.nodes.length,
-        order: nextOrder,
-        createdAt: now,
-        updatedAt: now,
-      });
+      sendJson(res, 200, buildMetaFromRecord(id, record));
       return;
     }
 
@@ -150,7 +299,7 @@ async function handleTemplateRequest(req: any, res: any) {
 
     if (req.method === 'GET' && parts.length === 1) {
       if (!fs.existsSync(file)) {
-        sendJson(res, 404, { error: '模板不存在' });
+        sendJson(res, 404, { error: '大样不存在' });
         return;
       }
       sendJson(res, 200, JSON.parse(fs.readFileSync(file, 'utf8')));
@@ -165,28 +314,47 @@ async function handleTemplateRequest(req: any, res: any) {
 
     if (req.method === 'PATCH' && parts.length === 1) {
       if (!fs.existsSync(file)) {
-        sendJson(res, 404, { error: '模板不存在' });
+        sendJson(res, 404, { error: '大样不存在' });
         return;
       }
       const body = JSON.parse(await readBody(req));
-      const name = String(body?.name ?? '').trim();
-      if (!name) {
-        sendJson(res, 400, { error: '模板名称不能为空' });
-        return;
-      }
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      data.name = name;
+      if ('name' in body) {
+        const name = String(body.name ?? '').trim();
+        if (!name) {
+          sendJson(res, 400, { error: '大样名称不能为空' });
+          return;
+        }
+        data.name = name;
+      }
+      if ('color' in body) {
+        if (typeof body.color === 'string') data.color = body.color;
+        else if (body.color === null) delete data.color;
+      }
+      if ('group' in body) {
+        data.group = typeof body.group === 'string' ? body.group.trim() : '';
+      }
+      if ('description' in body) {
+        data.description = typeof body.description === 'string' ? body.description : '';
+      }
+      if ('graph' in body) {
+        if (
+          !body.graph ||
+          !Array.isArray(body.graph.nodes) ||
+          !Array.isArray(body.graph.edges)
+        ) {
+          sendJson(res, 400, { error: '节点图数据不完整' });
+          return;
+        }
+        data.graph = body.graph;
+      }
+      if ('preview' in body) {
+        if (body.preview && typeof body.preview === 'object') data.preview = body.preview;
+        else if (body.preview === null) delete data.preview;
+      }
       data.updatedAt = new Date().toISOString();
       fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
-      sendJson(res, 200, {
-        id,
-        name,
-        color: typeof data.color === 'string' ? data.color : undefined,
-        nodeCount: Array.isArray(data.graph?.nodes) ? data.graph.nodes.length : 0,
-        order: Number.isFinite(Number(data.order)) ? Number(data.order) : 0,
-        createdAt: data.createdAt,
-        updatedAt: data.updatedAt,
-      });
+      sendJson(res, 200, buildMetaFromRecord(id, data));
       return;
     }
 

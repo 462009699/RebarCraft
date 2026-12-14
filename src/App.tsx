@@ -6,15 +6,18 @@ import { CapBeamQuadView } from './components/CapBeamQuadView';
 import { GraphEditor } from './components/GraphEditor';
 import { HomePortal } from './components/HomePortal';
 import { Inspector } from './components/Inspector';
+import { LibraryBrowser } from './components/LibraryBrowser';
+import { LibrarySidebar } from './components/LibrarySidebar';
 import { ObjectList } from './components/ObjectList';
 import { StatusBar } from './components/StatusBar';
 import { TemplateLibrary } from './components/TemplateLibrary';
 import { TopBar } from './components/TopBar';
-import { saveCapBeamState, saveState, useAppStore } from './store';
+import { saveCapBeamState, saveLibraryScene, saveState, useAppStore } from './store';
 
 export default function App() {
   const appMode = useAppStore((s) => s.appMode);
   const capBeamEditing = useAppStore((s) => s.capBeamEditing);
+  const libraryEditing = useAppStore((s) => s.libraryEditing);
   const items = useAppStore((s) => s.items);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const view = useAppStore((s) => s.view);
@@ -41,6 +44,9 @@ export default function App() {
       ) {
         saveState(state.items, state.evaluationMode);
       }
+      if (state.appMode === 'library' && state.items !== previous.items) {
+        saveLibraryScene(state.items);
+      }
       if (state.capBeam !== previous.capBeam) {
         saveCapBeamState(state.capBeam);
       }
@@ -52,7 +58,10 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         const state = useAppStore.getState();
-        if (state.evaluationMode === 'manual') {
+        if (
+          state.evaluationMode === 'manual' &&
+          !(state.appMode === 'library' && !state.libraryEditing)
+        ) {
           e.preventDefault();
           state.runAll();
         }
@@ -75,6 +84,21 @@ export default function App() {
     );
   }
 
+  if (appMode === 'library' && !libraryEditing) {
+    return (
+      <div className="app">
+        <TopBar />
+        <LibraryBrowser />
+        <StatusBar />
+        {toast ? (
+          <div className="toast-bar" role="status">
+            {toast}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   if (appMode === 'capbeam' && !capBeamEditing) {
     return (
       <div className="app">
@@ -87,6 +111,7 @@ export default function App() {
           <CapBeamInspector />
         </div>
         <StatusBar />
+        <TemplateLibrary />
         {toast ? (
           <div className="toast-bar" role="status">
             {toast}
@@ -96,15 +121,24 @@ export default function App() {
     );
   }
 
-  const canvasKey = capBeamEditing ? `${capBeamEditing.kind}:${capBeamEditing.id}` : 'free';
+  const canvasKey = capBeamEditing
+    ? `${capBeamEditing.kind}:${capBeamEditing.id}`
+    : appMode === 'library'
+      ? 'library'
+      : 'free';
+
+  const canShowGraph =
+    appMode === 'library' &&
+    view === 'graph' &&
+    Boolean(selectedItem && !selectedItem.simpleContour && !selectedItem.simpleRebar);
 
   return (
     <div className="app">
       <TopBar />
       <div className="workspace">
-        <ObjectList />
+        {appMode === 'library' ? <LibrarySidebar /> : <ObjectList />}
         <main className="center-panel">
-          {view === 'graph' && selectedItem ? (
+          {canShowGraph && selectedItem ? (
             <GraphEditor item={selectedItem} />
           ) : (
             <CanvasView key={canvasKey} />
@@ -113,7 +147,7 @@ export default function App() {
         <Inspector />
       </div>
       <StatusBar />
-      <TemplateLibrary />
+      {appMode !== 'library' ? <TemplateLibrary /> : null}
       {toast ? (
         <div className="toast-bar" role="status">
           {toast}

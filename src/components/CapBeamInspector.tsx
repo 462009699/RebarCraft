@@ -55,6 +55,7 @@ export function CapBeamInspector() {
   const updateEntityMeta = useAppStore((s) => s.updateCapBeamEntityMeta);
   const updatePlacement = useAppStore((s) => s.updateCapBeamEntityPlacement);
   const enterEdit = useAppStore((s) => s.enterCapBeamEntityEdit);
+  const openTemplates = useAppStore((s) => s.openTemplates);
   const updateColor = useRafThrottled<{
     kind: CapBeamEntity['kind'];
     id: string;
@@ -611,29 +612,31 @@ export function CapBeamInspector() {
                   <span className="subgroup-name">{g.name}</span>
                   <span className="subgroup-count">{cnt} 根</span>
                   {hasErr ? <span className="badge error">!</span> : null}
-                  <button
-                    type="button"
-                    className="icon-button"
-                    title="打开节点图"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      enterEdit(entity.kind, entity.id, g.id, true);
-                    }}
-                  >
-                    ↗
-                  </button>
                 </div>
               );
             })}
           </div>
-          <button
-            type="button"
-            className="add-group-button"
-            style={{ width: '100%', marginTop: 8 }}
-            onClick={() => enterEdit(entity.kind, entity.id)}
-          >
-            进入{isSkeleton ? '骨架' : '箍筋'}编辑器（添加/修改钢筋组）
-          </button>
+          <div className="capbeam-subgroup-actions">
+            <button
+              type="button"
+              className="import-group-button"
+              style={{ width: '100%' }}
+              onClick={() => {
+                enterEdit(entity.kind, entity.id);
+                openTemplates();
+              }}
+            >
+              + 从大样库导入钢筋
+            </button>
+            <button
+              type="button"
+              className="add-group-button"
+              style={{ width: '100%' }}
+              onClick={() => enterEdit(entity.kind, entity.id)}
+            >
+              进入{isSkeleton ? '骨架' : '箍筋'}配筋画布
+            </button>
+          </div>
         </div>
 
         <div className="section">

@@ -17,8 +17,8 @@ npm run preview  # 预览构建产物 http://localhost:4173
 npx tsc -b       # 只做类型检查（改完代码先跑这个，比 build 快）
 ```
 
-- 模板库依赖本地文件系统：`vite.config.ts` 里的 `templateApiPlugin` 把 `/api/templates` 挂到中间件上，**dev 和 preview 都有**，纯静态部署时会失效。
-- 入口页（`HomePortal`）选模式：**自由布筋**（通用节点化布筋）/ **盖梁布筋**（工程专项四视图）。
+- 钢筋大样库依赖本地文件系统：`vite.config.ts` 里的 `templateApiPlugin` 把 `/api/templates` 挂到中间件上，**dev 和 preview 都有**，纯静态部署时会失效。
+- 入口页（`HomePortal`）选模式：**自由布筋**（简化外轮廓顶点编辑 + 从大样库导入钢筋）/ **盖梁布筋**（工程专项四视图 + 从大样库导入骨架/箍筋）/ **钢筋大样库**（高级工作台：分组管理、节点图编辑与测试场景调试）。
 - 数据存在浏览器 `localStorage`，见 §7。
 
 ---
@@ -29,24 +29,27 @@ npx tsc -b       # 只做类型检查（改完代码先跑这个，比 build 快
 
 | 功能 | 位置 |
 |---|---|
-| 路由/模式切换（home、free、capbeam、实体编辑） | `src/App.tsx` |
+| 路由/模式切换（home、free、capbeam、library、实体编辑） | `src/App.tsx` |
 | 全局状态、所有 action、持久化、撤销重做 | `src/store.ts`（`useAppStore`） |
 | 顶栏（模式、求值模式、视图切换、导入导出、主题） | `src/components/TopBar.tsx` |
 | 底部状态栏（错误/警告/同步状态/toast） | `src/components/StatusBar.tsx` |
-| 首页模式选择卡片 | `src/components/HomePortal.tsx` |
-| 模板库弹窗 | `src/components/TemplateLibrary.tsx` + `src/templates.ts` |
+| 首页模式选择卡片（三场景入口） | `src/components/HomePortal.tsx` |
+| 钢筋大样导入弹窗（分组筛选、形状预览、参数摘要） | `src/components/TemplateLibrary.tsx` + `src/components/RebarPreviewSvg.tsx` |
+| 大样库 API 与合成预览工具 | `src/templates.ts` + `src/templatePreview.ts` |
 | 全局样式（含主题变量） | `src/styles.css` |
 
-### 2.2 自由布筋模式（节点图）
+### 2.2 自由布筋与钢筋大样库工作台
 
 | 功能 | 位置 |
 |---|---|
-| 节点图编辑器（React Flow 画布、连线、快捷键、右键菜单） | `src/components/GraphEditor.tsx` |
+| 节点图编辑器（仅在「钢筋大样库」模式下可用） | `src/components/GraphEditor.tsx` |
 | 节点卡片渲染（端口、内联参数、菜单） | `src/components/NodeCard.tsx` |
 | 节点图结果的浮动预览 | `src/components/GraphPreview.tsx` |
-| 右侧属性面板（对象信息/参数/引用/检查/控制点等） | `src/components/Inspector.tsx` |
-| 左侧对象列表（构造线 + 钢筋组，排序/显隐/重命名） | `src/components/ObjectList.tsx` |
-| 二维画布（缩放平移、坐标轴、构造线与钢筋渲染） | `src/components/CanvasView.tsx` |
+| 大样库第一层：分组管理与大样预览选择页 | `src/components/LibraryBrowser.tsx` |
+| 大样库第二层：当前编辑大样与测试场景侧栏 | `src/components/LibrarySidebar.tsx` |
+| 右侧属性面板（顶点坐标/对象参数/大样归档/引用/检查/底部保存大样） | `src/components/Inspector.tsx` |
+| 左侧对象列表（外轮廓 + 导入的钢筋组，排序/显隐/重命名） | `src/components/ObjectList.tsx` |
+| 二维画布（缩放平移、顶点拖拽/插删、拖绘外轮廓与测试钢筋） | `src/components/CanvasView.tsx` |
 | **节点注册表（新增节点改这里）** | `src/nodes.ts`（`NODE_LIST` / `NODE_DEFS`） |
 | 求值引擎（按项目内顺序求值、汇总问题） | `src/engine.ts`（`evaluateAll`） |
 | 表达式节点求值 | `src/expr.ts` |
@@ -102,11 +105,13 @@ Issue[]（状态栏错误/警告 + Inspector 检查区）
 
 ---
 
-## 4. 两种模式要点
+## 4. 三种模式要点
 
-**自由布筋**：一个工程 = 1 个构造线（闭合外轮廓，固定第一项不可删）+ 若干钢筋组。每个对象一张独立节点图，图是唯一数据源；右侧 Inspector 只是「图里暴露出来的参数」的编辑界面（`exposed: true`）。列表顺序即依赖顺序，只允许向前引用。
+**自由布筋**：面向设计人员，隐藏节点图编辑。1 个简化多边形外轮廓（支持画布拖绘、顶点拖拽、边中点插点、右键/属性栏增删顶点）+ 若干从「钢筋大样库」导入的钢筋组；右侧仅展示可调参数、控制点与引用绑定。
 
-**盖梁布筋**：尺寸参数（长/高/宽/倒角）驱动轮廓；立面图上点箍筋投影线或拖动剖切滑块改变**侧面剖切位置 I-I**；在构件树、立面图/侧面图/平面图里点构件（或点「编辑」）进入该骨架/箍筋的节点图编辑（此时复用自由模式的编辑器与画布），退出后回到四视图。
+**盖梁布筋**：尺寸参数（长/高/宽/倒角）驱动轮廓；立面图上点箍筋投影线或拖动剖切滑块改变**侧面剖切位置 I-I**；进入骨架/箍筋编辑后同样隐藏节点图，只保留从钢筋大样库导入与参数调节，退出后回到四视图。
+
+**钢筋大样库**：采用两层工作流——第一层（`LibraryBrowser`）集中进行分组管理、大样预览浏览、拖拽排序与新建/上传；点击大样进入第二层编辑工作台（`LibrarySidebar` + 画布/节点图 + `Inspector`），在画布拖绘或调整测试外轮廓与测试参考钢筋（`simpleContour` / `simpleRebar`），实时调试大样节点图并通过右侧属性面板底部的「保存大样 / 另存为」保存到服务端。
 
 ---
 
@@ -179,21 +184,23 @@ CapBeam3DView.tsx           ← React 壳：尺寸监听、主题、工具条、
 | 项 | 值 |
 |---|---|
 | 自由模式工程 | `localStorage['rebar-node-proto-v4']` |
+| 大样库测试场景 | `localStorage['rebar-library-scene-v1']` |
 | 盖梁工程 | `localStorage['rebar-capbeam-v1']` |
 | 主题 | `localStorage['rebar-node-theme']`（dark / light / system） |
 | 默认工程（首启） | `src/defaultProject.json`（被 `store.ts` import） |
 | 工程导出文件名 | 顶栏「导出」→ `rebar-layout.json` / `cap-beam-layout.json`（`TopBar.tsx`） |
 | 根目录示例/备份 | `rebar-layout.json`（自由模式工程样本，不参与运行时） |
-| 模板库 | `templates/<uuid>.json`，经 `/api/templates` 读写 |
+| 钢筋大样库 | `templates/<uuid>.json` 与 `templates/_meta.json`（分组列表），经 `/api/templates` 读写 |
 
-模板文件结构（`vite.config.ts` 写入）：
+大样文件结构（`vite.config.ts` 写入）：
 
 ```json
 { "version": 1, "kind": "rebar-group", "id": "<uuid>", "name": "…", "color": "#…",
+  "group": "骨架主筋", "description": "…", "preview": { "rebars": [...] },
   "graph": { "nodes": [...], "edges": [...] }, "order": 0, "createdAt": "…", "updatedAt": "…" }
 ```
 
-接口：`GET /api/templates`（列表）、`POST`（新建）、`PUT /api/templates/order`（排序）、`GET|PATCH|DELETE /api/templates/:id`。
+接口：`GET /api/templates`（列表，含 `exposedParams`/`refSummary`）、`POST`（新建）、`GET|PUT /api/templates/groups`（分组读取/增改删）、`PUT /api/templates/order`（排序）、`GET|PATCH|DELETE /api/templates/:id`。
 
 ---
 

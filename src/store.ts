@@ -1,4 +1,5 @@
 import { addEdge, applyEdgeChanges, applyNodeChanges, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react';
+import { arcPoint } from './geometry';
 import { create } from 'zustand';
 import { evaluateAll } from './engine';
 import {
@@ -8,8 +9,24 @@ import {
   getNodeDef,
   getNodeInputs,
 } from './nodes';
-import type { Construction, GraphEdge, GraphNode, Item, ItemResult } from './model';
+import type { Construction, GraphEdge, GraphNode, Item, ItemResult, Vec2 } from './model';
 import defaultProject from './defaultProject.json';
+import {
+  deleteTemplate,
+  fetchTemplate,
+  listTemplateGroups,
+  listTemplates,
+  saveTemplate,
+  saveTemplateGroups,
+  updateTemplate,
+  type RebarGroupExport,
+  type TemplateMeta,
+} from './templates';
+import {
+  autoBindGraphRefs,
+  buildPreviewFromEvaluation,
+  buildSimpleContourParamNodes,
+} from './templatePreview';
 import type {
   AppMode,
   CapBeamEditingTarget,
@@ -37,7 +54,11 @@ import {
 
 const STORAGE_KEY = 'rebar-node-proto-v4';
 const CAPBEAM_STORAGE_KEY = 'rebar-capbeam-v1';
+const LIBRARY_SCENE_STORAGE_KEY = 'rebar-library-scene-v1';
 const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f472b6'];
+
+export type { RebarGroupExport };
+export type CanvasTool = 'select' | 'drawContour' | 'drawRebar';
 
 export type EvalMode = 'auto' | 'manual';
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -93,6 +114,7 @@ export interface FreeSnapshot {
 export interface AppState {
   appMode: AppMode;
   freeSnapshot: FreeSnapshot;
+  librarySnapshot: FreeSnapshot;
 
   items: Item[];
   evaluationMode: EvalMode;
@@ -103,10 +125,20 @@ export interface AppState {
   selectedItemId: string;
   selectedNodeId: string | null;
   view: 'canvas' | 'graph';
+  canvasTool: CanvasTool;
   fitTick: number;
   notice: string | null;
   toast: string | null;
   templatesOpen: boolean;
+
+  libraryEditing: boolean;
+  libraryActiveTemplateId: string | null;
+  libraryDetailGroup: string;
+  libraryDetailDescription: string;
+  libraryDetailDirty: boolean;
+  libraryTemplates: TemplateMeta[];
+  libraryGroups: string[];
+  libraryLoading: boolean;
 
   history: Record<string, { past: GraphSnapshot[]; future: GraphSnapshot[] }>;
   clipboard: GraphClipboard | null;
@@ -120,6 +152,7 @@ export interface AppState {
   capBeamDirty: boolean;
 
   setAppMode: (mode: AppMode) => void;
+  setCanvasTool: (tool: CanvasTool) => void;
   updateCapBeamParams: (patch: Partial<CapBeamParams>) => void;
   updateCapBeamMeta: (patch: Partial<Pick<CapBeamProject, 'name'>>) => void;
   setCapBeamSectionX: (x: number) => void;
@@ -169,7 +202,7 @@ export interface AppState {
       nodes: GraphNode[];
       edges: GraphEdge[];
     },
-    options?: { evaluate?: boolean; history?: boolean; coalesceKey?: string },
+    options?: { evaluate?: boolean; history?: boolean; coalesceKey?: string; markDirty?: boolean },
   ) => void;
   onNodesChange: (itemId: string, changes: NodeChange<GraphNode>[]) => void;
   onEdgesChange: (itemId: string, changes: EdgeChange[]) => void;
@@ -194,17 +227,36 @@ export interface AppState {
   resetSample: () => void;
   importState: (raw: unknown) => boolean;
   importRebarGroup: (raw: unknown) => boolean;
-}
 
-export interface RebarGroupExport {
-  version: 1;
-  kind: 'rebar-group';
-  name: string;
-  color?: string;
-  graph: {
-    nodes: GraphNode[];
-    edges: GraphEdge[];
-  };
+  updateSimpleContourVertices: (itemId: string, vertices: Vec2[]) => void;
+  insertSimpleContourVertex: (itemId: string, afterIndex: number, point: Vec2) => void;
+  removeSimpleContourVertex: (itemId: string, index: number) => void;
+  setSimpleContourPreset: (itemId: string, preset: 'capbeam' | 'rect' | 'section') => void;
+  addSimpleTestRebar: (
+    vertices: Vec2[],
+    name?: string,
+    diameter?: number,
+    closed?: boolean,
+  ) => void;
+  updateSimpleRebar: (
+    itemId: string,
+    patch: Partial<{ vertices: Vec2[]; diameter: number; closed: boolean }>,
+  ) => void;
+  insertSimpleRebarVertex: (itemId: string, afterIndex: number, point: Vec2) => void;
+  removeSimpleRebarVertex: (itemId: string, index: number) => void;
+
+  refreshLibrary: () => Promise<void>;
+  loadLibraryDetail: (id: string, openGraphView?: boolean) => Promise<void>;
+  newLibraryDetail: () => void;
+  exitLibraryDetail: () => void;
+  setLibraryDetailMeta: (patch: { group?: string; description?: string }) => void;
+  saveLibraryDetail: (asNew?: boolean, customName?: string) => Promise<boolean>;
+  deleteLibraryDetail: (id: string) => Promise<void>;
+  updateLibraryGroups: (payload: {
+    groups: string[];
+    rename?: { from: string; to: string };
+    deleteGroup?: string;
+  }) => Promise<void>;
 }
 
 const uid = () =>
@@ -217,6 +269,28 @@ function cleanItems(items: Item[]): Item[] {
     name: item.name,
     color: item.color,
     visible: item.visible,
+    ...(item.simpleContour
+      ? {
+          simpleContour: {
+            vertices: item.simpleContour.vertices.map((v) => ({
+              x: Number(v.x),
+              y: Number(v.y),
+            })),
+          },
+        }
+      : {}),
+    ...(item.simpleRebar
+      ? {
+          simpleRebar: {
+            vertices: item.simpleRebar.vertices.map((v) => ({
+              x: Number(v.x),
+              y: Number(v.y),
+            })),
+            diameter: Number(item.simpleRebar.diameter) || 16,
+            ...(item.simpleRebar.closed ? { closed: true } : {}),
+          },
+        }
+      : {}),
     graph: {
       nodes: item.graph.nodes.map((n) => ({
         id: n.id,
@@ -248,6 +322,176 @@ export function saveState(items: Item[], mode: EvalMode) {
     );
   } catch {
     // localStorage 不可用时静默失败
+  }
+}
+
+const DEFAULT_CAPBEAM_VERTICES: Vec2[] = [
+  { x: 1200, y: 0 },
+  { x: 10800, y: 0 },
+  { x: 12000, y: 800 },
+  { x: 12000, y: 2200 },
+  { x: 0, y: 2200 },
+  { x: 0, y: 800 },
+];
+
+function extractLoopVertices(items: Item[], constructionIdValue: string): Vec2[] | null {
+  try {
+    const results = evaluateAll(items);
+    const outer = results[constructionIdValue]?.construction?.outer;
+    if (!outer?.curves?.length) return null;
+    const pts: Vec2[] = [];
+    for (const c of outer.curves) {
+      if (c.kind === 'line') {
+        pts.push({ x: Math.round(c.p0.x * 100) / 100, y: Math.round(c.p0.y * 100) / 100 });
+      } else {
+        for (let k = 0; k < 6; k++) {
+          const p = arcPoint(c, k / 6);
+          pts.push({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
+        }
+      }
+    }
+    return pts.length >= 3 ? pts : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createDefaultSimpleFreeItems(): Item[] {
+  const verts = DEFAULT_CAPBEAM_VERTICES.map((v) => ({ ...v }));
+  const constructionItem: Item = {
+    id: 'construction',
+    kind: 'construction',
+    name: '外轮廓',
+    visible: true,
+    simpleContour: { vertices: verts },
+    graph: {
+      nodes: buildSimpleContourParamNodes(verts),
+      edges: [],
+    },
+  };
+  const defaultRawItems = cleanItems((defaultProject as unknown as { items: Item[] }).items);
+  const firstGroup = defaultRawItems.find((i) => i.kind === 'rebar');
+  return firstGroup ? [constructionItem, firstGroup] : [constructionItem];
+}
+
+function createDefaultLibrarySceneItems(): Item[] {
+  const verts: Vec2[] = [
+    { x: 1200, y: 0 },
+    { x: 10800, y: 0 },
+    { x: 12000, y: 800 },
+    { x: 12000, y: 1800 },
+    { x: 0, y: 1800 },
+    { x: 0, y: 800 },
+  ];
+  const constructionItem: Item = {
+    id: 'construction',
+    kind: 'construction',
+    name: '测试外轮廓',
+    visible: true,
+    simpleContour: { vertices: verts },
+    graph: {
+      nodes: buildSimpleContourParamNodes(verts),
+      edges: [],
+    },
+  };
+  const testTop: Item = {
+    id: 'test_top',
+    kind: 'rebar',
+    name: '测试顶筋',
+    color: '#38bdf8',
+    visible: true,
+    simpleRebar: {
+      vertices: [
+        { x: 100, y: 1730 },
+        { x: 11900, y: 1730 },
+      ],
+      diameter: 20,
+    },
+    graph: { nodes: [], edges: [] },
+  };
+  const testBottom: Item = {
+    id: 'test_bottom',
+    kind: 'rebar',
+    name: '测试底筋',
+    color: '#22c55e',
+    visible: true,
+    simpleRebar: {
+      vertices: [
+        { x: 100, y: 860 },
+        { x: 1250, y: 70 },
+        { x: 10750, y: 70 },
+        { x: 11900, y: 860 },
+      ],
+      diameter: 20,
+    },
+    graph: { nodes: [], edges: [] },
+  };
+  return [constructionItem, testTop, testBottom];
+}
+
+function makeBlankDetailItem(): Item {
+  const id = `lib_${uid().slice(0, 8)}`;
+  return {
+    id,
+    kind: 'rebar',
+    name: '新建钢筋大样',
+    color: REBAR_COLORS[0],
+    visible: true,
+    graph: {
+      nodes: [
+        {
+          id: `out_${uid().slice(0, 6)}`,
+          type: 'nodeCard',
+          position: { x: 520, y: 220 },
+          data: {
+            kind: 'output.rebar',
+            props: {},
+            values: {},
+            itemId: id,
+          },
+        },
+      ],
+      edges: [],
+    },
+  };
+}
+
+export function saveLibraryScene(items: Item[]) {
+  try {
+    const testItems = cleanItems(
+      items.filter((i) => (i.kind === 'construction' && i.simpleContour) || Boolean(i.simpleRebar)),
+    );
+    localStorage.setItem(LIBRARY_SCENE_STORAGE_KEY, JSON.stringify({ version: 1, items: testItems }));
+  } catch {
+    // localStorage 不可用时静默失败
+  }
+}
+
+function loadSavedLibraryScene(): Item[] {
+  const defaults = createDefaultLibrarySceneItems();
+  try {
+    const raw = localStorage.getItem(LIBRARY_SCENE_STORAGE_KEY);
+    if (!raw) return [...defaults, makeBlankDetailItem()];
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.items)) return [...defaults, makeBlankDetailItem()];
+    const loaded: Item[] = cleanItems(parsed.items);
+    const hasContour = loaded.some((i) => i.kind === 'construction' && i.simpleContour?.vertices?.length);
+    if (!hasContour) return [...defaults, makeBlankDetailItem()];
+    const fixed = loaded.map((i) => {
+      if (i.kind === 'construction' && i.simpleContour) {
+        return {
+          ...i,
+          graph: {
+            nodes: buildSimpleContourParamNodes(i.simpleContour.vertices, i.graph.nodes),
+            edges: [],
+          },
+        };
+      }
+      return i;
+    });
+    return [...fixed, makeBlankDetailItem()];
+  } catch {
+    return [...defaults, makeBlankDetailItem()];
   }
 }
 
@@ -328,9 +572,9 @@ function loadSaved(): { items: Item[]; evaluationMode: EvalMode } | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.items)) return null;
-    const items: Item[] = parsed.items;
-    if (!items.some((i) => i.kind === 'construction')) return null;
-    for (const item of items) {
+    const rawItems: Item[] = parsed.items;
+    if (!rawItems.some((i) => i.kind === 'construction')) return null;
+    for (const item of rawItems) {
       if (!item.graph || !Array.isArray(item.graph.nodes) || !Array.isArray(item.graph.edges)) {
         return null;
       }
@@ -340,8 +584,25 @@ function loadSaved(): { items: Item[]; evaluationMode: EvalMode } | null {
         n.type = 'nodeCard';
       }
     }
+    const hasLegacyContour = rawItems.some((i) => i.kind === 'construction' && !i.simpleContour);
+    const items = hasLegacyContour
+      ? rawItems.map((item) => {
+          if (item.kind !== 'construction' || item.simpleContour) return item;
+          const verts =
+            extractLoopVertices(rawItems, item.id) ??
+            DEFAULT_CAPBEAM_VERTICES.map((v) => ({ ...v }));
+          return {
+            ...item,
+            simpleContour: { vertices: verts },
+            graph: {
+              nodes: buildSimpleContourParamNodes(verts, item.graph.nodes),
+              edges: [],
+            },
+          };
+        })
+      : rawItems;
     return {
-      items,
+      items: cleanItems(items),
       evaluationMode: parsed.evaluationMode === 'manual' ? 'manual' : 'auto',
     };
   } catch {
@@ -587,14 +848,9 @@ function newNode(
 }
 
 const saved = loadSaved();
-const defaultState = {
-  items: cleanItems((defaultProject as unknown as { items: Item[] }).items),
-  evaluationMode: ((defaultProject as unknown as { evaluationMode?: string }).evaluationMode === 'manual'
-    ? 'manual'
-    : 'auto') as EvalMode,
-};
-const initialItems = saved?.items ?? defaultState.items;
-const initialMode: EvalMode = saved?.evaluationMode ?? defaultState.evaluationMode;
+const defaultFreeItems = createDefaultSimpleFreeItems();
+const initialItems = saved?.items ?? defaultFreeItems;
+const initialMode: EvalMode = saved?.evaluationMode ?? 'auto';
 const initialThemeMode = loadThemeMode();
 const initialConstructionId =
   initialItems.find((i) => i.kind === 'construction')?.id ?? initialItems[0]?.id ?? '';
@@ -609,6 +865,22 @@ const initialFreeSnapshot: FreeSnapshot = {
   view: 'canvas',
   history: {},
 };
+
+const initialLibraryItems = loadSavedLibraryScene();
+const initialLibraryResults = evaluateAll(initialLibraryItems);
+const initialLibraryDetailId =
+  initialLibraryItems[initialLibraryItems.length - 1]?.id ?? initialConstructionId;
+const initialLibrarySnapshot: FreeSnapshot = {
+  items: initialLibraryItems,
+  evaluationMode: 'auto',
+  results: initialLibraryResults,
+  dirty: {},
+  selectedItemId: initialLibraryDetailId,
+  selectedNodeId: null,
+  view: 'canvas',
+  history: {},
+};
+
 const initialCapBeam = loadSavedCapBeam() ?? createDefaultCapBeamProject();
 const initialCapBeamEvaluated = evaluateCapBeamProject(initialCapBeam);
 
@@ -657,13 +929,22 @@ function syncGroupsIntoCapBeam(
 }
 
 export const useAppStore = create<AppState>((set, get) => {
-  const commit = (items: Item[], editedId: string, evaluate = true) => {
+  const isLibraryDetailEdited = (state: AppState, items: Item[], itemId: string): boolean => {
+    if (state.appMode !== 'library') return false;
+    const item = items.find((i) => i.id === itemId);
+    return Boolean(item && !item.simpleContour && !item.simpleRebar);
+  };
+
+  const commit = (items: Item[], editedId: string, evaluate = true, markDirty = true) => {
     const state = get();
     const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
     const nextCapBeam = editing ? syncGroupsIntoCapBeam(state.capBeam, editing, items) : state.capBeam;
+    const detailDirty =
+      state.libraryDetailDirty ||
+      (markDirty && isLibraryDetailEdited(state, items, editedId));
 
     if (!evaluate) {
-      set({ items, capBeam: nextCapBeam });
+      set({ items, capBeam: nextCapBeam, libraryDetailDirty: detailDirty });
       return;
     }
 
@@ -680,7 +961,7 @@ export const useAppStore = create<AppState>((set, get) => {
           dirty: {},
         });
       } else {
-        set({ items, results, dirty: {} });
+        set({ items, results, dirty: {}, libraryDetailDirty: detailDirty });
       }
     } else {
       set({
@@ -688,6 +969,7 @@ export const useAppStore = create<AppState>((set, get) => {
         capBeam: nextCapBeam,
         capBeamDirty: editing ? true : state.capBeamDirty,
         dirty: computeDirty(items, editedId, state.dirty),
+        libraryDetailDirty: detailDirty,
       });
     }
   };
@@ -701,6 +983,8 @@ export const useAppStore = create<AppState>((set, get) => {
         : null;
     const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
     const nextCapBeam = editing ? syncGroupsIntoCapBeam(state.capBeam, editing, items) : state.capBeam;
+    const detailDirty =
+      state.libraryDetailDirty || isLibraryDetailEdited(state, items, itemId);
 
     if (state.evaluationMode === 'auto') {
       const override = editing ? getCapBeamOverrideConstruction(nextCapBeam, editing) : undefined;
@@ -716,7 +1000,13 @@ export const useAppStore = create<AppState>((set, get) => {
           dirty: {},
         });
       } else {
-        set({ items, selectedNodeId, results, dirty: {} });
+        set({
+          items,
+          selectedNodeId,
+          results,
+          dirty: {},
+          libraryDetailDirty: detailDirty,
+        });
       }
     } else {
       set({
@@ -725,6 +1015,7 @@ export const useAppStore = create<AppState>((set, get) => {
         capBeamDirty: editing ? true : state.capBeamDirty,
         selectedNodeId,
         dirty: computeDirty(items, itemId, state.dirty),
+        libraryDetailDirty: detailDirty,
       });
     }
   };
@@ -771,6 +1062,7 @@ export const useAppStore = create<AppState>((set, get) => {
   return {
     appMode: 'home',
     freeSnapshot: initialFreeSnapshot,
+    librarySnapshot: initialLibrarySnapshot,
     items: initialItems,
     evaluationMode: initialMode,
     themeMode: initialThemeMode,
@@ -780,10 +1072,21 @@ export const useAppStore = create<AppState>((set, get) => {
     selectedItemId: initialConstructionId,
     selectedNodeId: null,
     view: 'canvas',
+    canvasTool: 'select',
     fitTick: 0,
     notice: null,
     toast: null,
     templatesOpen: false,
+
+    libraryEditing: false,
+    libraryActiveTemplateId: null,
+    libraryDetailGroup: '',
+    libraryDetailDescription: '',
+    libraryDetailDirty: false,
+    libraryTemplates: [],
+    libraryGroups: [],
+    libraryLoading: false,
+
     history: {},
     clipboard: null,
     pasteCount: 0,
@@ -799,8 +1102,20 @@ export const useAppStore = create<AppState>((set, get) => {
       const state = get();
       if (mode === state.appMode) return;
       let freeSnapshot = state.freeSnapshot;
+      let librarySnapshot = state.librarySnapshot;
       if (state.appMode === 'free') {
         freeSnapshot = {
+          items: state.items,
+          evaluationMode: state.evaluationMode,
+          results: state.results,
+          dirty: state.dirty,
+          selectedItemId: state.selectedItemId,
+          selectedNodeId: null,
+          view: 'canvas',
+          history: state.history,
+        };
+      } else if (state.appMode === 'library') {
+        librarySnapshot = {
           items: state.items,
           evaluationMode: state.evaluationMode,
           results: state.results,
@@ -811,18 +1126,22 @@ export const useAppStore = create<AppState>((set, get) => {
           history: state.history,
         };
       }
+
       if (mode === 'free') {
         set({
           appMode: 'free',
           freeSnapshot,
+          librarySnapshot,
           capBeamEditing: null,
+          libraryEditing: false,
           items: freeSnapshot.items,
           evaluationMode: freeSnapshot.evaluationMode,
           results: freeSnapshot.results,
           dirty: freeSnapshot.dirty,
           selectedItemId: freeSnapshot.selectedItemId,
-          selectedNodeId: freeSnapshot.selectedNodeId,
-          view: freeSnapshot.view,
+          selectedNodeId: null,
+          view: 'canvas',
+          canvasTool: 'select',
           history: freeSnapshot.history,
         });
       } else if (mode === 'capbeam') {
@@ -832,21 +1151,48 @@ export const useAppStore = create<AppState>((set, get) => {
         set({
           appMode: 'capbeam',
           freeSnapshot,
+          librarySnapshot,
           capBeamEditing: null,
+          libraryEditing: false,
           capBeamEvaluated: evaluated,
           evaluationMode: state.capBeam.evaluationMode,
           selectedNodeId: null,
           view: 'canvas',
+          canvasTool: 'select',
         });
+      } else if (mode === 'library') {
+        set({
+          appMode: 'library',
+          freeSnapshot,
+          librarySnapshot,
+          capBeamEditing: null,
+          libraryEditing: false,
+          items: librarySnapshot.items,
+          evaluationMode: librarySnapshot.evaluationMode,
+          results: librarySnapshot.results,
+          dirty: librarySnapshot.dirty,
+          selectedItemId: librarySnapshot.selectedItemId,
+          selectedNodeId: null,
+          view: 'canvas',
+          canvasTool: 'select',
+          history: librarySnapshot.history,
+        });
+        void get().refreshLibrary();
       } else {
         set({
           appMode: 'home',
           freeSnapshot,
+          librarySnapshot,
           capBeamEditing: null,
+          libraryEditing: false,
           selectedNodeId: null,
+          view: 'canvas',
+          canvasTool: 'select',
         });
       }
     },
+
+    setCanvasTool: (tool) => set({ canvasTool: tool }),
 
     updateCapBeamParams: (patch) => {
       const state = get();
@@ -999,7 +1345,7 @@ export const useAppStore = create<AppState>((set, get) => {
       commitCapBeam(nextCapBeam);
     },
 
-    enterCapBeamEntityEdit: (kind, id, initialGroupId, openGraphView = false) => {
+    enterCapBeamEntityEdit: (kind, id, initialGroupId, _openGraphView = false) => {
       const state = get();
       const entity =
         kind === 'skeleton'
@@ -1024,7 +1370,8 @@ export const useAppStore = create<AppState>((set, get) => {
         dirty: {},
         selectedItemId,
         selectedNodeId: null,
-        view: openGraphView && selectedItemId !== cItem.id ? 'graph' : 'canvas',
+        view: 'canvas',
+        canvasTool: 'select',
         evaluationMode: state.capBeam.evaluationMode,
         history: {},
       });
@@ -1119,13 +1466,16 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' }),
     openGraph: (id) => {
       const state = get();
-      if (state.appMode === 'capbeam' && state.capBeamEditing && id === 'construction') {
-        return;
-      }
-      set({ selectedItemId: id, selectedNodeId: null, view: 'graph' });
+      if (state.appMode !== 'library') return;
+      const target = state.items.find((i) => i.id === id);
+      if (!target || target.simpleContour || target.simpleRebar) return;
+      set({ selectedItemId: id, selectedNodeId: null, view: 'graph', canvasTool: 'select' });
     },
     selectNode: (nodeId) => {
       const state = get();
+      if (state.appMode !== 'library') return;
+      const active = state.items.find((i) => i.id === state.selectedItemId);
+      if (!active || active.simpleContour || active.simpleRebar) return;
       const items = state.items.map((item) => {
         if (item.id !== state.selectedItemId) return item;
         const changed = item.graph.nodes.some(
@@ -1146,7 +1496,17 @@ export const useAppStore = create<AppState>((set, get) => {
         view: nodeId ? 'graph' : state.view,
       });
     },
-    setView: (view) => set({ view }),
+    setView: (view) => {
+      const state = get();
+      if (view === 'graph') {
+        if (state.appMode !== 'library') return;
+        const active = state.items.find((i) => i.id === state.selectedItemId);
+        if (!active || active.simpleContour || active.simpleRebar) return;
+        set({ view: 'graph', canvasTool: 'select' });
+      } else {
+        set({ view: 'canvas' });
+      }
+    },
     setMode: (mode) => {
       const state = get();
       if (state.appMode === 'capbeam') {
@@ -1215,7 +1575,7 @@ export const useAppStore = create<AppState>((set, get) => {
     closeTemplates: () => set({ templatesOpen: false }),
 
     updateGraph: (itemId, updater, options = {}) => {
-      const { evaluate = true, history = true, coalesceKey } = options;
+      const { evaluate = true, history = true, coalesceKey, markDirty = true } = options;
       const item = get().items.find((i) => i.id === itemId);
       if (!item) return;
       if (history) get().pushHistory(itemId, item.graph, coalesceKey);
@@ -1223,11 +1583,14 @@ export const useAppStore = create<AppState>((set, get) => {
         if (i.id !== itemId) return i;
         return { ...i, graph: pruneGraph(updater(i.graph)) };
       });
-      commit(items, itemId, evaluate);
+      commit(items, itemId, evaluate, markDirty);
     },
 
     onNodesChange: (itemId, changes) => {
       const structural = changes.some((c) => c.type === 'remove');
+      const dirtyChange = changes.some(
+        (c) => c.type !== 'dimensions' && c.type !== 'select',
+      );
       const removedIds = changes.filter((c) => c.type === 'remove').map((c) => c.id);
       get().updateGraph(
         itemId,
@@ -1235,7 +1598,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ...graph,
           nodes: applyNodeChanges(changes, graph.nodes),
         }),
-        { evaluate: structural, history: structural },
+        { evaluate: structural, history: structural, markDirty: dirtyChange },
       );
       if (get().selectedNodeId && removedIds.includes(get().selectedNodeId as string)) {
         set({ selectedNodeId: null });
@@ -1244,13 +1607,14 @@ export const useAppStore = create<AppState>((set, get) => {
 
     onEdgesChange: (itemId, changes) => {
       const structural = changes.some((c) => c.type === 'remove');
+      const dirtyChange = changes.some((c) => c.type !== 'select');
       get().updateGraph(
         itemId,
         (graph) => ({
           ...graph,
           edges: applyEdgeChanges(changes, graph.edges),
         }),
-        { evaluate: structural, history: structural },
+        { evaluate: structural, history: structural, markDirty: dirtyChange },
       );
     },
 
@@ -1535,9 +1899,11 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     deleteItem: (id) => {
-      const target = get().items.find((i) => i.id === id);
+      const state = get();
+      const target = state.items.find((i) => i.id === id);
       if (!target || target.kind === 'construction') return;
-      const dependents = get().items.filter(
+      if (state.appMode === 'library' && !target.simpleRebar) return;
+      const dependents = state.items.filter(
         (item) =>
           item.id !== id &&
           item.graph.nodes.some((n) => {
@@ -1553,14 +1919,15 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         if (!ok) return;
       }
-      const state = get();
       const items = clearInvalidRefs(state.items.filter((i) => i.id !== id));
       const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
       const nextCapBeam = editing ? syncGroupsIntoCapBeam(state.capBeam, editing, items) : state.capBeam;
       const override = editing ? getCapBeamOverrideConstruction(nextCapBeam, editing) : undefined;
       const results = evaluateAll(items, override);
-      const constructionId =
-        items.find((i) => i.kind === 'construction')?.id ?? items[0]?.id ?? '';
+      const fallbackId =
+        state.appMode === 'library'
+          ? items.find((i) => i.kind === 'rebar' && !i.simpleRebar)?.id ?? constructionId(items)
+          : constructionId(items);
       set({
         items,
         capBeam: nextCapBeam,
@@ -1568,7 +1935,7 @@ export const useAppStore = create<AppState>((set, get) => {
         capBeamDirty: editing ? false : state.capBeamDirty,
         results,
         dirty: {},
-        selectedItemId: constructionId,
+        selectedItemId: fallbackId,
         selectedNodeId: null,
         view: 'canvas',
       });
@@ -1593,8 +1960,13 @@ export const useAppStore = create<AppState>((set, get) => {
 
     updateItemMeta: (id, patch) => {
       const state = get();
+      const target = state.items.find((i) => i.id === id);
       const nextItems = state.items.map((item) => (item.id === id ? { ...item, ...patch } : item));
       const editing = state.appMode === 'capbeam' ? state.capBeamEditing : null;
+      const detailDirty =
+        state.libraryDetailDirty ||
+        (state.appMode === 'library' &&
+          Boolean(target && !target.simpleContour && !target.simpleRebar));
       if (editing) {
         const nextCapBeam = syncGroupsIntoCapBeam(state.capBeam, editing, nextItems);
         set({
@@ -1606,20 +1978,21 @@ export const useAppStore = create<AppState>((set, get) => {
               : state.capBeamEvaluated,
         });
       } else {
-        set({ items: nextItems });
+        set({ items: nextItems, libraryDetailDirty: detailDirty });
       }
     },
 
     resetSample: () => {
-      const items = cleanItems((defaultProject as unknown as { items: Item[] }).items);
+      const items = createDefaultSimpleFreeItems();
       set({
         items,
         results: evaluateAll(items),
         dirty: {},
-        evaluationMode: defaultState.evaluationMode,
+        evaluationMode: 'auto',
         selectedItemId: constructionId(items),
         selectedNodeId: null,
         view: 'canvas',
+        canvasTool: 'select',
         history: {},
         clipboard: null,
         pasteCount: 0,
@@ -1634,9 +2007,9 @@ export const useAppStore = create<AppState>((set, get) => {
           return get().importRebarGroup(raw);
         }
         if (!parsed || !Array.isArray(parsed.items)) throw new Error('文件格式不正确');
-        const items = parsed.items;
-        if (!items.some((i) => i.kind === 'construction')) throw new Error('缺少构造线');
-        for (const item of items) {
+        const rawItems = parsed.items;
+        if (!rawItems.some((i) => i.kind === 'construction')) throw new Error('缺少构造线');
+        for (const item of rawItems) {
           if (!item.graph || !Array.isArray(item.graph.nodes) || !Array.isArray(item.graph.edges)) {
             throw new Error('节点图数据不完整');
           }
@@ -1645,6 +2018,22 @@ export const useAppStore = create<AppState>((set, get) => {
             n.data.itemId = item.id;
           }
         }
+        const items = cleanItems(
+          rawItems.map((item) => {
+            if (item.kind !== 'construction' || item.simpleContour) return item;
+            const verts =
+              extractLoopVertices(rawItems, item.id) ??
+              DEFAULT_CAPBEAM_VERTICES.map((v) => ({ ...v }));
+            return {
+              ...item,
+              simpleContour: { vertices: verts },
+              graph: {
+                nodes: buildSimpleContourParamNodes(verts, item.graph.nodes),
+                edges: [],
+              },
+            };
+          }),
+        );
         const mode: EvalMode = parsed.evaluationMode === 'manual' ? 'manual' : 'auto';
         set({
           items,
@@ -1654,6 +2043,7 @@ export const useAppStore = create<AppState>((set, get) => {
           selectedItemId: constructionId(items),
           selectedNodeId: null,
           view: 'canvas',
+          canvasTool: 'select',
           history: {},
         });
         get().setNotice('导入成功');
@@ -1674,7 +2064,7 @@ export const useAppStore = create<AppState>((set, get) => {
           !Array.isArray(parsed.graph.nodes) ||
           !Array.isArray(parsed.graph.edges)
         ) {
-          throw new Error('不是有效的钢筋组模板文件');
+          throw new Error('不是有效的钢筋大样文件');
         }
         const existing = get().items;
         const rebarCount = existing.filter((i) => i.kind === 'rebar').length;
@@ -1687,59 +2077,12 @@ export const useAppStore = create<AppState>((set, get) => {
           uniqueName = `${baseName} (${suffix++})`;
         }
 
-        let unboundRefs = 0;
-        const clonedNodes: GraphNode[] = parsed.graph.nodes.map((n) => {
-          const props = { ...(n.data?.props ?? {}) };
-          const values = { ...(n.data?.values ?? {}) };
-          if (n.data?.kind === 'ref.rebarGroup') {
-            const targetId = String(props.targetItemId ?? '');
-            const validTarget = existing.some((i) => i.id === targetId && i.kind === 'rebar');
-            if (!validTarget) {
-              props.targetItemId = '';
-              unboundRefs++;
-            }
-          } else if (n.data?.kind === 'ref.rebarGroups') {
-            const ids = Array.isArray(props.targetItemIds)
-              ? props.targetItemIds.map((id: unknown) => String(id))
-              : [];
-            const validIds = ids.filter((id: string) =>
-              existing.some((i) => i.id === id && i.kind === 'rebar'),
-            );
-            if (validIds.length !== ids.length) unboundRefs += ids.length - validIds.length;
-            props.targetItemIds = validIds;
-          } else if (n.data?.kind === 'ref.param' || n.data?.kind === 'ref.point') {
-            const refKind = n.data.kind;
-            const targetId = String(props.targetItemId ?? '');
-            const paramKey = String(props.paramKey ?? '');
-            const targetItem = existing.find((i) => i.id === targetId);
-            if (!targetItem) {
-              props.targetItemId = '';
-              props.paramKey = '';
-              unboundRefs++;
-            } else {
-              const hasParam = exposedParamNodesFor(
-                targetItem.graph.nodes,
-                refKind === 'ref.param' ? 'number' : 'point',
-              ).some((p) => String(p.data.props.key ?? '') === paramKey);
-              if (!hasParam) {
-                props.paramKey = '';
-                unboundRefs++;
-              }
-            }
-          }
-          return {
-            id: n.id,
-            type: 'nodeCard',
-            position: { x: Number(n.position?.x ?? 0), y: Number(n.position?.y ?? 0) },
-            data: {
-              kind: n.data.kind,
-              props,
-              values,
-              itemId: newId,
-            },
-          };
-        });
-        const clonedEdges: GraphEdge[] = parsed.graph.edges.map((e) => ({
+        const bound = autoBindGraphRefs(parsed.graph, existing, newId);
+        const clonedNodes: GraphNode[] = bound.graph.nodes.map((n) => ({
+          ...n,
+          position: { x: Number(n.position?.x ?? 0), y: Number(n.position?.y ?? 0) },
+        }));
+        const clonedEdges: GraphEdge[] = bound.graph.edges.map((e) => ({
           id: e.id,
           source: e.source,
           sourceHandle: e.sourceHandle,
@@ -1763,14 +2106,345 @@ export const useAppStore = create<AppState>((set, get) => {
           view: 'canvas',
         });
         get().setNotice(
-          unboundRefs > 0
-            ? `已导入钢筋组「${uniqueName}」，有 ${unboundRefs} 处引用需在右侧属性栏重新选择`
-            : `已导入钢筋组「${uniqueName}」`,
+          bound.unboundCount > 0
+            ? `已导入钢筋「${uniqueName}」，有 ${bound.unboundCount} 处引用需在右侧属性栏重新选择`
+            : `已导入钢筋「${uniqueName}」`,
         );
         return true;
       } catch (e) {
-        get().setNotice(`导入钢筋组失败：${e instanceof Error ? e.message : String(e)}`);
+        get().setNotice(`导入钢筋失败：${e instanceof Error ? e.message : String(e)}`);
         return false;
+      }
+    },
+
+    updateSimpleContourVertices: (itemId, vertices) => {
+      const state = get();
+      const target = state.items.find((i) => i.id === itemId && i.kind === 'construction');
+      if (!target) return;
+      const cleanVerts = vertices.map((v) => ({
+        x: Math.round(Number(v.x) * 100) / 100,
+        y: Math.round(Number(v.y) * 100) / 100,
+      }));
+      const next = state.items.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              simpleContour: { vertices: cleanVerts },
+              graph: {
+                nodes: buildSimpleContourParamNodes(cleanVerts, item.graph.nodes),
+                edges: [],
+              },
+            }
+          : item,
+      );
+      commit(next, itemId);
+    },
+
+    insertSimpleContourVertex: (itemId, afterIndex, point) => {
+      const target = get().items.find((i) => i.id === itemId && i.simpleContour);
+      if (!target?.simpleContour) return;
+      const verts = [...target.simpleContour.vertices];
+      const idx = Math.max(0, Math.min(verts.length, afterIndex + 1));
+      verts.splice(idx, 0, {
+        x: Math.round(point.x * 100) / 100,
+        y: Math.round(point.y * 100) / 100,
+      });
+      get().updateSimpleContourVertices(itemId, verts);
+    },
+
+    removeSimpleContourVertex: (itemId, index) => {
+      const target = get().items.find((i) => i.id === itemId && i.simpleContour);
+      if (!target?.simpleContour) return;
+      const verts = target.simpleContour.vertices;
+      if (verts.length <= 3) {
+        get().showToast('外轮廓至少需要保留 3 个顶点');
+        return;
+      }
+      if (index < 0 || index >= verts.length) return;
+      const next = verts.filter((_, i) => i !== index);
+      get().updateSimpleContourVertices(itemId, next);
+    },
+
+    setSimpleContourPreset: (itemId, preset) => {
+      const verts: Vec2[] =
+        preset === 'capbeam'
+          ? DEFAULT_CAPBEAM_VERTICES.map((v) => ({ ...v }))
+          : preset === 'section'
+            ? [
+                { x: 0, y: 0 },
+                { x: 2400, y: 0 },
+                { x: 2400, y: 2000 },
+                { x: 0, y: 2000 },
+              ]
+            : [
+                { x: 0, y: 0 },
+                { x: 12000, y: 0 },
+                { x: 12000, y: 2200 },
+                { x: 0, y: 2200 },
+              ];
+      get().updateSimpleContourVertices(itemId, verts);
+      get().requestFit();
+    },
+
+    addSimpleTestRebar: (vertices, name, diameter = 20, closed = false) => {
+      const state = get();
+      const existing = state.items;
+      const testCount = existing.filter((i) => i.simpleRebar).length;
+      const id = `test_${uid().slice(0, 8)}`;
+      const cleanVerts = vertices.map((v) => ({
+        x: Math.round(v.x * 100) / 100,
+        y: Math.round(v.y * 100) / 100,
+      }));
+      const item: Item = {
+        id,
+        kind: 'rebar',
+        name: name?.trim() || `测试钢筋 ${testCount + 1}`,
+        color: REBAR_COLORS[(testCount + 3) % REBAR_COLORS.length],
+        visible: true,
+        simpleRebar: {
+          vertices: cleanVerts,
+          diameter,
+          closed,
+        },
+        graph: { nodes: [], edges: [] },
+      };
+      const detailIdx = existing.findIndex(
+        (i) => i.kind === 'rebar' && !i.simpleRebar,
+      );
+      const next =
+        detailIdx >= 0
+          ? [...existing.slice(0, detailIdx), item, ...existing.slice(detailIdx)]
+          : [...existing, item];
+      commit(next, id);
+      set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' });
+    },
+
+    updateSimpleRebar: (itemId, patch) => {
+      const state = get();
+      const target = state.items.find((i) => i.id === itemId && i.simpleRebar);
+      if (!target?.simpleRebar) return;
+      const nextRebar = {
+        ...target.simpleRebar,
+        ...patch,
+        ...(patch.vertices
+          ? {
+              vertices: patch.vertices.map((v) => ({
+                x: Math.round(Number(v.x) * 100) / 100,
+                y: Math.round(Number(v.y) * 100) / 100,
+              })),
+            }
+          : {}),
+      };
+      const next = state.items.map((item) =>
+        item.id === itemId ? { ...item, simpleRebar: nextRebar } : item,
+      );
+      commit(next, itemId);
+    },
+
+    insertSimpleRebarVertex: (itemId, afterIndex, point) => {
+      const target = get().items.find((i) => i.id === itemId && i.simpleRebar);
+      if (!target?.simpleRebar) return;
+      const verts = [...target.simpleRebar.vertices];
+      const idx = Math.max(0, Math.min(verts.length, afterIndex + 1));
+      verts.splice(idx, 0, {
+        x: Math.round(point.x * 100) / 100,
+        y: Math.round(point.y * 100) / 100,
+      });
+      get().updateSimpleRebar(itemId, { vertices: verts });
+    },
+
+    removeSimpleRebarVertex: (itemId, index) => {
+      const target = get().items.find((i) => i.id === itemId && i.simpleRebar);
+      if (!target?.simpleRebar) return;
+      const verts = target.simpleRebar.vertices;
+      if (verts.length <= 2) {
+        get().showToast('测试钢筋至少需要保留 2 个顶点');
+        return;
+      }
+      if (index < 0 || index >= verts.length) return;
+      const next = verts.filter((_, i) => i !== index);
+      get().updateSimpleRebar(itemId, { vertices: next });
+    },
+
+    refreshLibrary: async () => {
+      set({ libraryLoading: true });
+      try {
+        const [templates, groups] = await Promise.all([
+          listTemplates(),
+          listTemplateGroups(),
+        ]);
+        set({ libraryTemplates: templates, libraryGroups: groups });
+      } catch (e) {
+        get().showToast(`大样库加载失败：${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        set({ libraryLoading: false });
+      }
+    },
+
+    loadLibraryDetail: async (id, openGraphView = false) => {
+      try {
+        const detail = await fetchTemplate(id);
+        const state = get();
+        const baseItems = state.items.filter(
+          (i) => i.kind === 'construction' || Boolean(i.simpleRebar),
+        );
+        const detailId = `lib_${uid().slice(0, 8)}`;
+        const bound = autoBindGraphRefs(detail.graph, baseItems, detailId);
+        const detailItem: Item = {
+          id: detailId,
+          kind: 'rebar',
+          name: detail.name || '未命名大样',
+          color: detail.color ?? '#f97316',
+          visible: true,
+          graph: pruneGraph(bound.graph),
+        };
+        const nextItems = [...baseItems, detailItem];
+        const results = evaluateAll(nextItems);
+        set({
+          items: nextItems,
+          results,
+          dirty: {},
+          selectedItemId: detailId,
+          selectedNodeId: null,
+          view: openGraphView ? 'graph' : 'canvas',
+          canvasTool: 'select',
+          history: {},
+          libraryEditing: true,
+          libraryActiveTemplateId: detail.id,
+          libraryDetailGroup: String(detail.group ?? ''),
+          libraryDetailDescription: String(detail.description ?? ''),
+          libraryDetailDirty: false,
+        });
+        if (bound.unboundCount > 0) {
+          get().setNotice(`已加载「${detailItem.name}」，有 ${bound.unboundCount} 处引用请在右侧调整`);
+        } else {
+          get().setNotice(`已加载大样「${detailItem.name}」`);
+        }
+      } catch (e) {
+        get().showToast(`加载大样失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+
+    newLibraryDetail: () => {
+      const state = get();
+      const baseItems = state.items.filter(
+        (i) => i.kind === 'construction' || Boolean(i.simpleRebar),
+      );
+      const blank = makeBlankDetailItem();
+      const nextItems = [...baseItems, blank];
+      const results = evaluateAll(nextItems);
+      set({
+        items: nextItems,
+        results,
+        dirty: {},
+        selectedItemId: blank.id,
+        selectedNodeId: blank.graph.nodes[0]?.id ?? null,
+        view: 'graph',
+        canvasTool: 'select',
+        history: {},
+        libraryEditing: true,
+        libraryActiveTemplateId: null,
+        libraryDetailGroup: '',
+        libraryDetailDescription: '',
+        libraryDetailDirty: false,
+      });
+    },
+
+    exitLibraryDetail: () => {
+      set({
+        libraryEditing: false,
+        selectedNodeId: null,
+        view: 'canvas',
+        canvasTool: 'select',
+      });
+      void get().refreshLibrary();
+    },
+
+    setLibraryDetailMeta: (patch) => {
+      set((s) => ({
+        libraryDetailGroup: patch.group !== undefined ? patch.group : s.libraryDetailGroup,
+        libraryDetailDescription:
+          patch.description !== undefined ? patch.description : s.libraryDetailDescription,
+        libraryDetailDirty: true,
+      }));
+    },
+
+    saveLibraryDetail: async (asNew = false, customName) => {
+      const state = get();
+      const detail = state.items.find(
+        (i) => i.kind === 'rebar' && !i.simpleRebar,
+      );
+      if (!detail) {
+        state.showToast('当前没有可保存的大样');
+        return false;
+      }
+      const name = (customName ?? detail.name).trim() || '未命名大样';
+      const [cleaned] = cleanItems([{ ...detail, name }]);
+      const results =
+        state.evaluationMode === 'manual' ? evaluateAll(state.items) : state.results;
+      const preview = buildPreviewFromEvaluation(state.items, results, detail.id);
+      try {
+        if (!asNew && state.libraryActiveTemplateId) {
+          const meta = await updateTemplate(state.libraryActiveTemplateId, {
+            name: cleaned.name,
+            color: cleaned.color ?? null,
+            group: state.libraryDetailGroup,
+            description: state.libraryDetailDescription,
+            graph: cleaned.graph,
+            preview: preview ?? null,
+          });
+          set({
+            items: state.items.map((i) => (i.id === detail.id ? { ...i, name: meta.name } : i)),
+            libraryDetailDirty: false,
+          });
+          await get().refreshLibrary();
+          get().showToast(`已更新大样「${meta.name}」`);
+        } else {
+          const meta = await saveTemplate({
+            version: 1,
+            kind: 'rebar-group',
+            name: cleaned.name,
+            color: cleaned.color,
+            group: state.libraryDetailGroup,
+            description: state.libraryDetailDescription,
+            preview,
+            graph: cleaned.graph,
+          });
+          set({
+            items: state.items.map((i) => (i.id === detail.id ? { ...i, name: meta.name } : i)),
+            libraryActiveTemplateId: meta.id,
+            libraryDetailDirty: false,
+          });
+          await get().refreshLibrary();
+          get().showToast(`已保存到钢筋大样库「${meta.name}」`);
+        }
+        return true;
+      } catch (e) {
+        get().showToast(`保存大样失败：${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+    },
+
+    deleteLibraryDetail: async (id) => {
+      try {
+        await deleteTemplate(id);
+        if (get().libraryActiveTemplateId === id) {
+          set({ libraryActiveTemplateId: null, libraryDetailDirty: true });
+        }
+        await get().refreshLibrary();
+        get().showToast('已删除大样');
+      } catch (e) {
+        get().showToast(`删除大样失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+
+    updateLibraryGroups: async (payload) => {
+      try {
+        const groups = await saveTemplateGroups(payload);
+        set({ libraryGroups: groups });
+        await get().refreshLibrary();
+      } catch (e) {
+        get().showToast(`更新分组失败：${e instanceof Error ? e.message : String(e)}`);
       }
     },
   };

@@ -1,11 +1,45 @@
-import { buildRebarGroupExport, type RebarGroupExport } from './store';
+import type { Curve, GraphEdge, GraphNode } from './model';
+
+export type TemplateParamSummary =
+  | { kind: 'number'; key: string; label: string; value: number; unit: string }
+  | { kind: 'point'; key: string; label: string; x: number; y: number; unit: string };
+
+export interface TemplateRefSummary {
+  kind: string;
+  label: string;
+}
+
+export interface TemplatePreview {
+  rebars: Array<{ curves: Curve[]; closed: boolean; diameter: number }>;
+  contour?: Curve[];
+  refRebars?: Array<{ curves: Curve[]; closed: boolean }>;
+}
+
+export interface RebarGroupExport {
+  version: 1;
+  kind: 'rebar-group';
+  name: string;
+  color?: string;
+  group?: string;
+  description?: string;
+  preview?: TemplatePreview;
+  graph: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+  };
+}
 
 export interface TemplateMeta {
   id: string;
   name: string;
   color?: string;
+  group?: string;
+  description?: string;
   nodeCount: number;
   order?: number;
+  exposedParams?: TemplateParamSummary[];
+  refSummary?: TemplateRefSummary[];
+  preview?: TemplatePreview;
   createdAt: string;
   updatedAt: string;
 }
@@ -47,6 +81,24 @@ export function saveTemplate(payload: RebarGroupExport): Promise<TemplateMeta> {
   });
 }
 
+export function updateTemplate(
+  id: string,
+  patch: Partial<{
+    name: string;
+    color: string | null;
+    group: string;
+    description: string;
+    graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+    preview: TemplatePreview | null;
+  }>,
+): Promise<TemplateMeta> {
+  return request<TemplateMeta>(`/api/templates/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
 export async function deleteTemplate(id: string): Promise<void> {
   await request<{ ok: boolean }>(`/api/templates/${encodeURIComponent(id)}`, {
     method: 'DELETE',
@@ -54,11 +106,7 @@ export async function deleteTemplate(id: string): Promise<void> {
 }
 
 export function renameTemplate(id: string, name: string): Promise<TemplateMeta> {
-  return request<TemplateMeta>(`/api/templates/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
-  });
+  return updateTemplate(id, { name });
 }
 
 export async function reorderTemplates(ids: string[]): Promise<void> {
@@ -69,10 +117,22 @@ export async function reorderTemplates(ids: string[]): Promise<void> {
   });
 }
 
-export async function saveItemToLibrary(itemId: string): Promise<TemplateMeta> {
-  const payload = buildRebarGroupExport(itemId);
-  if (!payload) throw new Error('钢筋组不存在');
-  return saveTemplate(payload);
+export async function listTemplateGroups(): Promise<string[]> {
+  const data = await request<{ groups: string[] }>('/api/templates/groups');
+  return Array.isArray(data?.groups) ? data.groups : [];
+}
+
+export async function saveTemplateGroups(payload: {
+  groups: string[];
+  rename?: { from: string; to: string };
+  deleteGroup?: string;
+}): Promise<string[]> {
+  const data = await request<{ groups: string[] }>('/api/templates/groups', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return Array.isArray(data?.groups) ? data.groups : [];
 }
 
 export function downloadTemplateFile(template: TemplateDetail): void {
@@ -81,9 +141,12 @@ export function downloadTemplateFile(template: TemplateDetail): void {
     kind: 'rebar-group',
     name: template.name,
     color: template.color,
+    group: template.group,
+    description: template.description,
+    preview: template.preview,
     graph: template.graph,
   };
-  const safeName = template.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'rebar-template';
+  const safeName = template.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'rebar-detail';
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json',
   });
@@ -105,7 +168,7 @@ export async function readTemplateFile(file: File): Promise<RebarGroupExport> {
     !Array.isArray(parsed.graph.nodes) ||
     !Array.isArray(parsed.graph.edges)
   ) {
-    throw new Error('不是有效的钢筋组模板文件');
+    throw new Error('不是有效的钢筋大样文件');
   }
   return parsed as RebarGroupExport;
 }
