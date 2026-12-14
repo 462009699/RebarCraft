@@ -262,6 +262,25 @@ function ElevationPane({
           <line x1={0} x2={vp.size.w} y1={p0.y} y2={p0.y} stroke={colors.axis} strokeWidth={1} />
           <line x1={p0.x} x2={p0.x} y1={0} y2={vp.size.h} stroke={colors.axis} strokeWidth={1} />
 
+          {/* 轮廓命中层：放在最底层，只在轮廓线上响应点选，且不会盖住任何钢筋 */}
+          {elevPath ? (
+            <path
+              d={elevPath}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={12}
+              strokeLinejoin="round"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                selectTarget({ kind: 'outline' });
+              }}
+              style={{ cursor: 'pointer' }}
+            >
+              <title>盖梁外轮廓 · 点击轮廓线选中</title>
+            </path>
+          ) : null}
+
           {/* 箍筋在立面图上的位置投影线 */}
           {showStirrups
             ? evaluated.stirrups.map((st) => {
@@ -279,7 +298,7 @@ function ElevationPane({
                           y1={topS.y}
                           x2={botS.x}
                           y2={botS.y}
-                          stroke={inst.valid ? st.entity.color : '#ef4444'}
+                          stroke={isSel || !inst.valid ? '#ef4444' : st.entity.color}
                           strokeWidth={isSel ? 1.5 : 1}
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
@@ -305,11 +324,7 @@ function ElevationPane({
               fill={colors.concreteFill}
               stroke={colors.concreteStroke}
               strokeWidth={selected.kind === 'outline' ? 2.4 : 1.6}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                selectTarget({ kind: 'outline' });
-              }}
+              pointerEvents="none"
             />
           ) : null}
 
@@ -325,11 +340,11 @@ function ElevationPane({
                         key={`halo-${i}`}
                         d={chainToScreenPath(r.chain, vp.view)}
                         fill="none"
-                        stroke={sk.entity.color}
+                        stroke="#ef4444"
                         strokeWidth={Math.max(5, r.diameter * vp.view.scale + 6)}
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        opacity={0.22}
+                        opacity={0.32}
                         pointerEvents="none"
                       />
                     ))
@@ -339,7 +354,7 @@ function ElevationPane({
                     key={i}
                     d={chainToScreenPath(r.chain, vp.view)}
                     fill="none"
-                    stroke={sk.valid ? sk.entity.color : '#ef4444'}
+                    stroke={isSel || !sk.valid ? '#ef4444' : sk.entity.color}
                     strokeWidth={Math.max(1.4, r.diameter * vp.view.scale)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -651,17 +666,31 @@ function SectionPane({
 
           {/* 当前位置混凝土截面 */}
           {sectionPath ? (
-            <path
-              d={sectionPath}
-              fill={colors.concreteFill}
-              stroke={colors.concreteStroke}
-              strokeWidth={selected.kind === 'outline' ? 2.4 : 1.6}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                selectTarget({ kind: 'outline' });
-              }}
-            />
+            <g>
+              <path
+                d={sectionPath}
+                fill={colors.concreteFill}
+                stroke={colors.concreteStroke}
+                strokeWidth={selected.kind === 'outline' ? 2.4 : 1.6}
+                pointerEvents="none"
+              />
+              {/* 命中层：只在轮廓线上响应点选，避免挡住内部钢筋 */}
+              <path
+                d={sectionPath}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={12}
+                strokeLinejoin="round"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  selectTarget({ kind: 'outline' });
+                }}
+                style={{ cursor: 'pointer' }}
+              >
+                <title>混凝土截面 · 点击轮廓线选中</title>
+              </path>
+            </g>
           ) : null}
 
           {/* 箍筋：命中实配画实线，未命中则虚线自适应预览 */}
@@ -679,11 +708,11 @@ function SectionPane({
                         key={`halo-${i}`}
                         d={chainToScreenPath(r.chain, vp.view)}
                         fill="none"
-                        stroke={st.entity.color}
+                        stroke="#ef4444"
                         strokeWidth={Math.max(5, r.diameter * vp.view.scale + 6)}
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        opacity={0.22}
+                        opacity={0.32}
                         pointerEvents="none"
                       />
                     ))
@@ -693,7 +722,7 @@ function SectionPane({
                     key={i}
                     d={chainToScreenPath(r.chain, vp.view)}
                     fill="none"
-                    stroke={valid ? st.entity.color : '#ef4444'}
+                    stroke={isSel || !valid ? '#ef4444' : st.entity.color}
                     strokeWidth={Math.max(1.5, r.diameter * vp.view.scale)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -733,8 +762,8 @@ function SectionPane({
                   selectTarget({ kind: 'skeleton', id: d.skId });
                 }}
               >
-                {d.selected ? <circle r={r + 3} fill={d.color} opacity={0.28} /> : null}
-                <circle r={r} fill={d.color} stroke="#0f172a" strokeWidth={0.7} />
+                {d.selected ? <circle r={r + 3} fill="#ef4444" opacity={0.32} /> : null}
+                <circle r={r} fill={d.selected ? '#ef4444' : d.color} stroke="#0f172a" strokeWidth={0.7} />
                 <title>{`${d.skName} · Z=${d.z}mm, Y=${Math.round(d.y)}mm, Ø${d.diameter}`}</title>
               </g>
             );
@@ -892,12 +921,26 @@ function PlanPane({
             fill={colors.concreteFill}
             stroke={colors.concreteStroke}
             strokeWidth={selected.kind === 'outline' ? 2.4 : 1.6}
+            pointerEvents="none"
+          />
+          {/* 命中层：只在轮廓线上响应点选，避免挡住内部钢筋 */}
+          <rect
+            x={topLeft.x}
+            y={topLeft.y}
+            width={Math.max(1, botRight.x - topLeft.x)}
+            height={Math.max(1, botRight.y - topLeft.y)}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={12}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               selectTarget({ kind: 'outline' });
             }}
-          />
+            style={{ cursor: 'pointer' }}
+          >
+            <title>平面轮廓 · 点击轮廓线选中</title>
+          </rect>
 
           {/* 倒角斜底过渡虚线 */}
           {params.chamferWidth > 0 && params.chamferHeight > 0 ? (
@@ -942,7 +985,7 @@ function PlanPane({
                       x2={sx}
                       y1={yTop}
                       y2={yBot}
-                      stroke={inst.valid ? st.entity.color : '#ef4444'}
+                      stroke={isSel || !inst.valid ? '#ef4444' : st.entity.color}
                       strokeWidth={isSel ? 2.2 : 1.3}
                       opacity={isSel ? 0.95 : 0.72}
                       style={{ cursor: 'pointer' }}
@@ -983,9 +1026,9 @@ function PlanPane({
                           x2={xR}
                           y1={sy}
                           y2={sy}
-                          stroke={sk.entity.color}
+                          stroke="#ef4444"
                           strokeWidth={6}
-                          opacity={0.22}
+                          opacity={0.32}
                           pointerEvents="none"
                         />
                       ) : null}
@@ -994,7 +1037,7 @@ function PlanPane({
                         x2={xR}
                         y1={sy}
                         y2={sy}
-                        stroke={sk.valid ? sk.entity.color : '#ef4444'}
+                        stroke={isSel || !sk.valid ? '#ef4444' : sk.entity.color}
                         strokeWidth={isSel ? 2.4 : 1.6}
                         style={{ cursor: 'pointer' }}
                         onPointerDown={(e) => e.stopPropagation()}

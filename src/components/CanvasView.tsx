@@ -743,23 +743,37 @@ export function CanvasView() {
         </g>
 
         {constructionPath ? (
-          <path
-            d={constructionPath}
-            className="construction-shape"
-            fill={constructionValid ? 'rgba(96,165,250,0.10)' : 'rgba(239,68,68,0.08)'}
-            stroke={constructionValid ? '#60a5fa' : '#ef4444'}
-            strokeWidth={selectedItemId === constructionItem?.id ? 3 : 2}
-            strokeDasharray={constructionValid ? undefined : '7 5'}
-            onPointerDown={(e) => {
-              if (canvasTool !== 'select') return;
-              e.stopPropagation();
-            }}
-            onClick={(e) => {
-              if (canvasTool !== 'select') return;
-              e.stopPropagation();
-              if (constructionItem) selectItem(constructionItem.id);
-            }}
-          />
+          <g>
+            <path
+              d={constructionPath}
+              className="construction-shape"
+              fill={constructionValid ? 'rgba(96,165,250,0.10)' : 'rgba(239,68,68,0.08)'}
+              stroke={constructionValid ? '#60a5fa' : '#ef4444'}
+              strokeWidth={selectedItemId === constructionItem?.id ? 3 : 2}
+              strokeDasharray={constructionValid ? undefined : '7 5'}
+              pointerEvents="none"
+            />
+            {/* 命中层：只有轮廓线本身可点选，轮廓内的填充区域不再拦截钢筋的点击 */}
+            <path
+              d={constructionPath}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={12}
+              strokeLinejoin="round"
+              style={{ cursor: canvasTool === 'select' ? 'pointer' : undefined }}
+              onPointerDown={(e) => {
+                if (canvasTool !== 'select') return;
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                if (canvasTool !== 'select') return;
+                e.stopPropagation();
+                if (constructionItem) selectItem(constructionItem.id);
+              }}
+            >
+              <title>外轮廓 · 点击轮廓线选中</title>
+            </path>
+          </g>
         ) : null}
 
         {guideItems.map((item) => {
@@ -942,11 +956,11 @@ export function CanvasView() {
                       key={`halo-${i}`}
                       d={chainToScreenPath(r.chain, view)}
                       fill="none"
-                      stroke={item.color ?? '#f97316'}
+                      stroke="#ef4444"
                       strokeWidth={Math.max(6, r.diameter * view.scale + 8)}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity={0.18}
+                      opacity={0.32}
                       pointerEvents="none"
                     />
                   ))
@@ -955,7 +969,7 @@ export function CanvasView() {
                 <RebarPath
                   key={i}
                   itemName={item.name}
-                  color={item.color ?? '#f97316'}
+                  color={item.id === selectedItemId ? '#ef4444' : item.color ?? '#f97316'}
                   rebar={r}
                   index={i}
                   view={view}
