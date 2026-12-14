@@ -594,7 +594,9 @@ export function CapBeamInspector() {
         </div>
 
         <div className="section">
-          <div className="section-title">内部钢筋组 ({entity.rebarGroups.length})</div>
+          <div className="section-title">
+            内部钢筋组 ({entity.rebarGroups.filter((g) => g.kind === 'rebar').length})
+          </div>
           <div className="subgroups-list">
             {entity.rebarGroups.map((g) => {
               const gRes = isSkeleton
@@ -608,9 +610,16 @@ export function CapBeamInspector() {
                   className="subgroup-row"
                   onClick={() => enterEdit(entity.kind, entity.id, g.id)}
                 >
-                  <span className="subgroup-dot" style={{ background: g.color ?? entity.color }} />
+                  <span
+                    className="subgroup-dot"
+                    style={{
+                      background: g.color ?? (g.kind === 'guide' ? '#c084fc' : entity.color),
+                    }}
+                  />
                   <span className="subgroup-name">{g.name}</span>
-                  <span className="subgroup-count">{cnt} 根</span>
+                  <span className="subgroup-count">
+                    {g.kind === 'guide' ? '辅助线' : `${cnt} 根`}
+                  </span>
                   {hasErr ? <span className="badge error">!</span> : null}
                 </div>
               );

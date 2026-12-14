@@ -16,6 +16,7 @@ import {
 import { getNodeDef, getNodeInputs } from './nodes';
 import {
   arcCount,
+  bboxOfLoop,
   dist,
   isChainContinuous,
   isLoopClosed,
@@ -327,6 +328,70 @@ function evaluateItem(
     };
   }
 
+  if (item.kind === 'guide' && item.guideLine) {
+    const mode = item.guideLine.mode ?? 'segment';
+    const box = construction?.outer ? bboxOfLoop(construction.outer) : null;
+    if (mode === 'horizontal') {
+      const y = Number.isFinite(item.guideLine.value)
+        ? Number(item.guideLine.value)
+        : item.guideLine.p0.y;
+      const minX = box ? box.minX : Math.min(item.guideLine.p0.x, item.guideLine.p1.x, 0);
+      const maxX = box ? box.maxX : Math.max(item.guideLine.p0.x, item.guideLine.p1.x, 12000);
+      const margin = Math.max((maxX - minX) * 0.25, 1000);
+      return {
+        itemId: item.id,
+        guideLine: {
+          kind: 'line',
+          p0: { x: minX - margin, y },
+          p1: { x: maxX + margin, y },
+        },
+        issues,
+        valid: true,
+        evaluated: true,
+      };
+    }
+    if (mode === 'vertical') {
+      const x = Number.isFinite(item.guideLine.value)
+        ? Number(item.guideLine.value)
+        : item.guideLine.p0.x;
+      const minY = box ? box.minY : Math.min(item.guideLine.p0.y, item.guideLine.p1.y, 0);
+      const maxY = box ? box.maxY : Math.max(item.guideLine.p0.y, item.guideLine.p1.y, 2400);
+      const margin = Math.max((maxY - minY) * 0.4, 1000);
+      return {
+        itemId: item.id,
+        guideLine: {
+          kind: 'line',
+          p0: { x, y: minY - margin },
+          p1: { x, y: maxY + margin },
+        },
+        issues,
+        valid: true,
+        evaluated: true,
+      };
+    }
+    const { p0, p1 } = item.guideLine;
+    if (dist(p0, p1) < 1e-6) {
+      add('error', 'G10', '辅助线两端点重合（长度为零）');
+      return {
+        itemId: item.id,
+        issues,
+        valid: false,
+        evaluated: true,
+      };
+    }
+    return {
+      itemId: item.id,
+      guideLine: {
+        kind: 'line',
+        p0: { x: p0.x, y: p0.y },
+        p1: { x: p1.x, y: p1.y },
+      },
+      issues,
+      valid: true,
+      evaluated: true,
+    };
+  }
+
   if (item.kind === 'rebar' && item.simpleRebar) {
     const { vertices, diameter, closed } = item.simpleRebar;
     if (vertices.length < 2) {
@@ -466,6 +531,10 @@ export function evaluateAll(
     } else {
       results[construction.id] = evaluateItem(construction, items, results);
     }
+  }
+  for (const item of items) {
+    if (item.kind !== 'guide') continue;
+    results[item.id] = evaluateItem(item, items, results);
   }
   for (const item of items) {
     if (item.kind !== 'rebar') continue;

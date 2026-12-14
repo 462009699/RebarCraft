@@ -126,6 +126,11 @@ export function GraphPreview({ item }: { item: Item }) {
   const currentValid = currentResult?.valid !== false;
   const isDirty = Boolean(dirty[item.id]);
 
+  const guideItems = useMemo(
+    () => items.filter((i) => i.kind === 'guide' && i.visible),
+    [items],
+  );
+
   const otherRebarItems = useMemo(
     () => items.filter((i) => i.kind === 'rebar' && i.visible && i.id !== item.id),
     [items, item.id],
@@ -189,13 +194,23 @@ export function GraphPreview({ item }: { item: Item }) {
         continue;
       }
       if (typeof val === 'object' && Array.isArray((val as any).points)) {
+        // point.pick 节点同时输出单点 point 与排序列表 sorted，预览时优先仅高亮被选中的单点
+        if (node.data.kind === 'point.pick' && portName === 'sorted' && out.point) {
+          continue;
+        }
         for (const p of (val as any).points) {
           if (isVec2(p)) points.push(p);
         }
         continue;
       }
       // 跳过仅作为附属输出的 endPoint（已有 rebarPath 游标指示）和向量输出
-      if (isVec2(val) && portName !== 'tangent' && portName !== 'normal' && portName !== 'vector') {
+      if (
+        isVec2(val) &&
+        portName !== 'tangent' &&
+        portName !== 'normal' &&
+        portName !== 'vector' &&
+        portName !== 'direction'
+      ) {
         if (portName !== 'endPoint') points.push(val);
       }
     }
@@ -213,6 +228,12 @@ export function GraphPreview({ item }: { item: Item }) {
       box = mergeBox(box, bboxOfRebars(currentRebars));
     }
     if (showAll) {
+      for (const g of guideItems) {
+        const mode = g.guideLine?.mode ?? 'segment';
+        if (mode === 'segment' && g.guideLine) {
+          box = mergeBox(box, bboxOfPoints([g.guideLine.p0, g.guideLine.p1]));
+        }
+      }
       for (const other of otherRebarItems) {
         const rebars = results[other.id]?.rebars;
         if (rebars?.length) box = mergeBox(box, bboxOfRebars(rebars));
@@ -234,7 +255,7 @@ export function GraphPreview({ item }: { item: Item }) {
       }
     }
     return box;
-  }, [construction, currentRebars, showAll, otherRebarItems, results, highlight]);
+  }, [construction, currentRebars, showAll, guideItems, otherRebarItems, results, highlight]);
 
   const fit = useCallback(() => {
     const { w, h } = size;
@@ -473,6 +494,29 @@ export function GraphPreview({ item }: { item: Item }) {
               opacity={item.kind === 'construction' ? 1 : 0.75}
             />
           ) : null}
+
+          {/* 辅助线（淡化虚点线参照） */}
+          {showAll
+            ? guideItems.map((g) => {
+                const line = results[g.id]?.guideLine ?? (g.guideLine ? { kind: 'line' as const, p0: g.guideLine.p0, p1: g.guideLine.p1 } : null);
+                if (!line) return null;
+                const sp0 = toScreen(line.p0, view);
+                const sp1 = toScreen(line.p1, view);
+                return (
+                  <line
+                    key={g.id}
+                    x1={sp0.x}
+                    y1={sp0.y}
+                    x2={sp1.x}
+                    y2={sp1.y}
+                    stroke={g.color ?? '#c084fc'}
+                    strokeWidth={1.2}
+                    strokeDasharray="6 3 1.5 3"
+                    opacity={0.65}
+                  />
+                );
+              })
+            : null}
 
           {/* 其他可见钢筋组（淡化参照） */}
           {showAll

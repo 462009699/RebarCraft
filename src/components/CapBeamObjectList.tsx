@@ -38,7 +38,7 @@ export function CapBeamObjectList() {
         <span className="object-main">
           <span className="object-name">{entity.name}</span>
           <span className="object-meta">
-            {entity.rebarGroups.length} 组钢筋 · {count} {unit}
+            {entity.rebarGroups.filter((g) => g.kind === 'rebar').length} 组钢筋 · {count} {unit}
           </span>
         </span>
         <span className="object-badges">

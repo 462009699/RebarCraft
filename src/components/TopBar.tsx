@@ -105,7 +105,7 @@ export function TopBar() {
   const selectedObj = items.find((i) => i.id === selectedItemId);
   const canOpenGraph =
     isLibraryEdit &&
-    Boolean(selectedObj && !selectedObj.simpleContour && !selectedObj.simpleRebar);
+    Boolean(selectedObj && selectedObj.kind === 'rebar' && !selectedObj.simpleRebar);
 
   const dirtyCount = Object.keys(dirty).length;
   const nextTheme =

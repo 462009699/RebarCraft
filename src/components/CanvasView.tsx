@@ -41,6 +41,8 @@ export function CanvasView() {
   const updateSimpleRebar = useAppStore((s) => s.updateSimpleRebar);
   const insertSimpleRebarVertex = useAppStore((s) => s.insertSimpleRebarVertex);
   const removeSimpleRebarVertex = useAppStore((s) => s.removeSimpleRebarVertex);
+  const addGuideLine = useAppStore((s) => s.addGuideLine);
+  const updateGuideLine = useAppStore((s) => s.updateGuideLine);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
   const runAll = useAppStore((s) => s.runAll);
@@ -108,7 +110,7 @@ export function CanvasView() {
 
   const dragVertexRef = useRef<{
     pointerId: number;
-    kind: 'contour' | 'rebar';
+    kind: 'contour' | 'rebar' | 'guide';
     itemId: string;
     vertexIndex: number;
     baseVertices: Vec2[];
@@ -118,6 +120,16 @@ export function CanvasView() {
     startY: number;
     lastX: number;
     lastY: number;
+  } | null>(null);
+
+  const dragAxisGuideRef = useRef<{
+    pointerId: number;
+    itemId: string;
+    mode: 'horizontal' | 'vertical';
+    startClientX: number;
+    startClientY: number;
+    startVal: number;
+    lastVal: number;
   } | null>(null);
 
   const drawDragRef = useRef<{
@@ -148,21 +160,41 @@ export function CanvasView() {
     ? results[constructionItem.id]?.valid !== false
     : false;
 
+  const guideItems = useMemo(
+    () => items.filter((i) => i.kind === 'guide' && i.visible),
+    [items],
+  );
+
   const groups = useMemo(
     () => items.filter((i) => i.kind === 'rebar' && i.visible),
     [items],
   );
 
   const editableShape = useMemo(() => {
-    if (appMode === 'capbeam' && capBeamEditing) return null;
     const activeItem = items.find((i) => i.id === selectedItemId && i.visible);
     if (!activeItem) return null;
+    if (
+      activeItem.kind === 'guide' &&
+      activeItem.guideLine &&
+      (activeItem.guideLine.mode ?? 'segment') === 'segment'
+    ) {
+      return {
+        kind: 'guide' as const,
+        itemId: activeItem.id,
+        vertices: [activeItem.guideLine.p0, activeItem.guideLine.p1],
+        closed: false,
+        allowInsertDelete: false,
+        color: activeItem.color ?? '#c084fc',
+      };
+    }
+    if (appMode === 'capbeam' && capBeamEditing) return null;
     if (activeItem.kind === 'construction' && activeItem.simpleContour) {
       return {
         kind: 'contour' as const,
         itemId: activeItem.id,
         vertices: activeItem.simpleContour.vertices,
         closed: true,
+        allowInsertDelete: true,
         color: '#60a5fa',
       };
     }
@@ -174,6 +206,7 @@ export function CanvasView() {
         closed: Boolean(
           activeItem.simpleRebar.closed && activeItem.simpleRebar.vertices.length >= 3,
         ),
+        allowInsertDelete: true,
         color: activeItem.color ?? '#f97316',
       };
     }
@@ -182,7 +215,9 @@ export function CanvasView() {
 
   const controlPoints = useMemo(() => {
     const activeItem = items.find((i) => i.id === selectedItemId && i.visible);
-    if (!activeItem || activeItem.simpleContour || activeItem.simpleRebar) return [];
+    if (!activeItem || activeItem.simpleContour || activeItem.simpleRebar || activeItem.guideLine) {
+      return [];
+    }
     const color = activeItem.kind === 'construction' ? '#60a5fa' : activeItem.color ?? '#38bdf8';
     const list: Array<{
       key: string;
@@ -223,6 +258,11 @@ export function CanvasView() {
     if (constructionItem?.visible && constructionItem.simpleContour?.vertices.length) {
       box = mergeBox(box, bboxOfPoints(constructionItem.simpleContour.vertices));
     }
+    for (const g of guideItems) {
+      if (g.guideLine && (g.guideLine.mode ?? 'segment') === 'segment') {
+        box = mergeBox(box, bboxOfPoints([g.guideLine.p0, g.guideLine.p1]));
+      }
+    }
     for (const item of groups) {
       const rebars = results[item.id]?.rebars;
       if (rebars?.length) box = mergeBox(box, bboxOfRebars(rebars));
@@ -237,7 +277,7 @@ export function CanvasView() {
       );
     }
     return box;
-  }, [constructionItem, construction, groups, results, controlPoints]);
+  }, [constructionItem, construction, guideItems, groups, results, controlPoints]);
 
   const fit = useCallback(() => {
     const { w, h } = size;
@@ -336,6 +376,21 @@ export function CanvasView() {
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const da = dragAxisGuideRef.current;
+    if (da && da.pointerId === e.pointerId) {
+      const snap = e.shiftKey ? 50 : e.altKey ? 1 : 10;
+      const rawVal =
+        da.mode === 'horizontal'
+          ? da.startVal - (e.clientY - da.startClientY) / view.scale
+          : da.startVal + (e.clientX - da.startClientX) / view.scale;
+      const nextVal = snapCoord(rawVal, snap);
+      if (nextVal !== da.lastVal) {
+        da.lastVal = nextVal;
+        updateGuideLine(da.itemId, { value: nextVal });
+      }
+      return;
+    }
+
     const dv = dragVertexRef.current;
     if (dv && dv.pointerId === e.pointerId) {
       const rawX = dv.startX + (e.clientX - dv.startClientX) / view.scale;
@@ -352,6 +407,13 @@ export function CanvasView() {
         dv.baseVertices = nextVerts;
         if (dv.kind === 'contour') {
           updateSimpleContourVertices(dv.itemId, nextVerts);
+        } else if (dv.kind === 'guide') {
+          updateGuideLine(
+            dv.itemId,
+            dv.vertexIndex === 0
+              ? { p0: { x: nextX, y: nextY } }
+              : { p1: { x: nextX, y: nextY } },
+          );
         } else {
           updateSimpleRebar(dv.itemId, { vertices: nextVerts });
         }
@@ -396,6 +458,17 @@ export function CanvasView() {
   };
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragAxisGuideRef.current?.pointerId === e.pointerId) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      dragAxisGuideRef.current = null;
+      setDraggingKey(null);
+      return;
+    }
+
     if (dragVertexRef.current?.pointerId === e.pointerId) {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -446,6 +519,10 @@ export function CanvasView() {
       } else if (tool === 'drawRebar') {
         if (Math.hypot(end.x - start.x, end.y - start.y) >= 20) {
           addSimpleTestRebar([start, end]);
+        }
+      } else if (tool === 'drawGuide') {
+        if (Math.hypot(end.x - start.x, end.y - start.y) >= 10) {
+          addGuideLine(start, end);
         }
       }
       setCanvasTool('select');
@@ -501,7 +578,7 @@ export function CanvasView() {
   });
 
   const edgeMidpoints = useMemo(() => {
-    if (!editableShape) return [];
+    if (!editableShape || !editableShape.allowInsertDelete) return [];
     const verts = editableShape.vertices;
     const list: Array<{ afterIndex: number; point: Vec2 }> = [];
     const edgeCount = editableShape.closed ? verts.length : Math.max(0, verts.length - 1);
@@ -519,16 +596,33 @@ export function CanvasView() {
     return list;
   }, [editableShape]);
 
-  const showDrawTools = appMode === 'free' || appMode === 'library';
+  const showDrawTools =
+    appMode === 'free' ||
+    appMode === 'library' ||
+    Boolean(appMode === 'capbeam' && capBeamEditing);
+
+  const selectedItem = items.find((i) => i.id === selectedItemId);
+  const selectedAxisGuideMode =
+    selectedItem?.kind === 'guide' && selectedItem.guideLine
+      ? selectedItem.guideLine.mode ?? 'segment'
+      : null;
 
   const hintText =
     canvasTool === 'drawContour'
       ? '在画布上按住左键拖拽出矩形外轮廓（Esc 取消）'
-      : canvasTool === 'drawRebar'
-        ? '在画布上按住左键拖拽生成测试钢筋（Esc 取消）'
-        : editableShape
-          ? '滚轮缩放 · 拖拽顶点调整形状 · 点边中点 + 增加顶点 · 右键顶点删除（Shift 50mm / Alt 1mm）'
-          : '滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）';
+      : canvasTool === 'drawGuide'
+        ? '在画布上按住左键拖拽绘制直线辅助线（Shift 50mm / Alt 1mm，Esc 取消）'
+        : canvasTool === 'drawRebar'
+          ? '在画布上按住左键拖拽生成测试钢筋（Esc 取消）'
+          : selectedAxisGuideMode === 'horizontal'
+            ? '滚轮缩放 · 按住水平辅助线上下拖动调整 Y 坐标（Shift 50mm / Alt 1mm）'
+            : selectedAxisGuideMode === 'vertical'
+              ? '滚轮缩放 · 按住竖直辅助线左右拖动调整 X 坐标（Shift 50mm / Alt 1mm）'
+              : editableShape?.kind === 'guide'
+                ? '滚轮缩放 · 拖拽辅助线两端点 P1/P2 调整位置（Shift 50mm / Alt 1mm）'
+                : editableShape
+                  ? '滚轮缩放 · 拖拽顶点调整形状 · 点边中点 + 增加顶点 · 右键顶点删除（Shift 50mm / Alt 1mm）'
+                  : '滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）';
 
   return (
     <div className="canvas-wrap" ref={wrapRef}>
@@ -543,13 +637,23 @@ export function CanvasView() {
             >
               选择/拖拽
             </button>
+            {appMode === 'free' || appMode === 'library' ? (
+              <button
+                type="button"
+                className={`canvas-tool-btn ${canvasTool === 'drawContour' ? 'is-active' : ''}`}
+                onClick={() => setCanvasTool(canvasTool === 'drawContour' ? 'select' : 'drawContour')}
+                title="在画布上拖出新的矩形外轮廓"
+              >
+                拖绘外轮廓
+              </button>
+            ) : null}
             <button
               type="button"
-              className={`canvas-tool-btn ${canvasTool === 'drawContour' ? 'is-active' : ''}`}
-              onClick={() => setCanvasTool(canvasTool === 'drawContour' ? 'select' : 'drawContour')}
-              title="在画布上拖出新的矩形外轮廓"
+              className={`canvas-tool-btn ${canvasTool === 'drawGuide' ? 'is-active' : ''}`}
+              onClick={() => setCanvasTool(canvasTool === 'drawGuide' ? 'select' : 'drawGuide')}
+              title="在画布上拖出一条直线辅助线，供节点图引用"
             >
-              拖绘外轮廓
+              拖绘辅助线
             </button>
             {appMode === 'library' ? (
               <button
@@ -658,6 +762,173 @@ export function CanvasView() {
           />
         ) : null}
 
+        {guideItems.map((item) => {
+          if (!item.guideLine) return null;
+          const res = results[item.id];
+          const valid = res?.valid !== false;
+          const color = valid ? item.color ?? '#c084fc' : '#ef4444';
+          const isSelected = item.id === selectedItemId;
+          const mode = item.guideLine.mode ?? 'segment';
+
+          if (mode === 'horizontal' || mode === 'vertical') {
+            const axisVal = Number.isFinite(item.guideLine.value)
+              ? Number(item.guideLine.value)
+              : mode === 'horizontal'
+                ? item.guideLine.p0.y
+                : item.guideLine.p0.x;
+            const sp =
+              mode === 'horizontal'
+                ? toScreen({ x: 0, y: axisVal }, view)
+                : toScreen({ x: axisVal, y: 0 }, view);
+            const x1 = mode === 'horizontal' ? 0 : sp.x;
+            const y1 = mode === 'horizontal' ? sp.y : 0;
+            const x2 = mode === 'horizontal' ? size.w : sp.x;
+            const y2 = mode === 'horizontal' ? sp.y : size.h;
+            const labelX = mode === 'horizontal' ? Math.max(16, Math.min(size.w - 140, 22)) : sp.x + 8;
+            const labelY = mode === 'horizontal' ? sp.y - 7 : Math.max(54, Math.min(size.h - 20, 62));
+            const axisText = `${item.name} (${mode === 'horizontal' ? 'Y' : 'X'} = ${Math.round(axisVal)})`;
+            const isDraggingThis = draggingKey === `axis:${item.id}`;
+            return (
+              <g key={item.id} className="guide-line-group">
+                {isSelected || isDraggingThis ? (
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={color}
+                    strokeWidth={10}
+                    opacity={isDraggingThis ? 0.28 : 0.18}
+                    pointerEvents="none"
+                  />
+                ) : null}
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke="transparent"
+                  strokeWidth={14}
+                  style={{
+                    cursor:
+                      canvasTool !== 'select'
+                        ? undefined
+                        : mode === 'horizontal'
+                          ? 'ns-resize'
+                          : 'ew-resize',
+                  }}
+                  onPointerDown={(e) => {
+                    if (canvasTool !== 'select' || e.button !== 0) return;
+                    e.stopPropagation();
+                    selectItem(item.id);
+                    svgRef.current?.setPointerCapture(e.pointerId);
+                    dragAxisGuideRef.current = {
+                      pointerId: e.pointerId,
+                      itemId: item.id,
+                      mode,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      startVal: axisVal,
+                      lastVal: axisVal,
+                    };
+                    setDraggingKey(`axis:${item.id}`);
+                  }}
+                >
+                  <title>{`${axisText} · 拖拽移动`}</title>
+                </line>
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={color}
+                  strokeWidth={isSelected || isDraggingThis ? 2.2 : 1.5}
+                  strokeDasharray="10 4 2 4"
+                  pointerEvents="none"
+                />
+                <text
+                  x={labelX}
+                  y={labelY}
+                  className="control-point-label"
+                  fill={isSelected || isDraggingThis ? color : canvasColors.label}
+                  pointerEvents="none"
+                >
+                  {axisText}
+                </text>
+              </g>
+            );
+          }
+
+          const sp0 = toScreen(item.guideLine.p0, view);
+          const sp1 = toScreen(item.guideLine.p1, view);
+          const mx = (sp0.x + sp1.x) / 2;
+          const my = (sp0.y + sp1.y) / 2;
+          const len = Math.hypot(
+            item.guideLine.p1.x - item.guideLine.p0.x,
+            item.guideLine.p1.y - item.guideLine.p0.y,
+          );
+          return (
+            <g key={item.id} className="guide-line-group">
+              {isSelected ? (
+                <line
+                  x1={sp0.x}
+                  y1={sp0.y}
+                  x2={sp1.x}
+                  y2={sp1.y}
+                  stroke={color}
+                  strokeWidth={9}
+                  strokeLinecap="round"
+                  opacity={0.18}
+                  pointerEvents="none"
+                />
+              ) : null}
+              <line
+                x1={sp0.x}
+                y1={sp0.y}
+                x2={sp1.x}
+                y2={sp1.y}
+                stroke="transparent"
+                strokeWidth={12}
+                style={{ cursor: canvasTool === 'select' ? 'pointer' : undefined }}
+                onPointerDown={(e) => {
+                  if (canvasTool !== 'select') return;
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  if (canvasTool !== 'select') return;
+                  e.stopPropagation();
+                  selectItem(item.id);
+                }}
+              >
+                <title>{`${item.name} · 辅助线 · 长 ${len.toFixed(0)} mm`}</title>
+              </line>
+              <line
+                x1={sp0.x}
+                y1={sp0.y}
+                x2={sp1.x}
+                y2={sp1.y}
+                stroke={color}
+                strokeWidth={isSelected ? 2.2 : 1.5}
+                strokeDasharray="10 4 2 4"
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
+              <circle cx={sp0.x} cy={sp0.y} r={3} fill={color} pointerEvents="none" />
+              <circle cx={sp1.x} cy={sp1.y} r={3} fill={color} pointerEvents="none" />
+              <text
+                x={mx}
+                y={my - 7}
+                textAnchor="middle"
+                className="control-point-label"
+                fill={isSelected ? color : canvasColors.label}
+                pointerEvents="none"
+              >
+                {item.name}
+              </text>
+            </g>
+          );
+        })}
+
         {displayGroups.map((item) => {
           const res = results[item.id];
           const rebars = res?.rebars;
@@ -740,10 +1011,11 @@ export function CanvasView() {
               const sp = toScreen(v, view);
               const isDragging = draggingKey === key;
               const isHovered = hoveredVertexIdx === idx;
+              const prefix = editableShape.kind === 'guide' ? 'P' : 'V';
               const label =
                 isDragging || isHovered
-                  ? `V${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)})`
-                  : `V${idx + 1}`;
+                  ? `${prefix}${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)})`
+                  : `${prefix}${idx + 1}`;
               return (
                 <g
                   key={key}
@@ -751,15 +1023,19 @@ export function CanvasView() {
                   transform={`translate(${sp.x}, ${sp.y})`}
                   onPointerEnter={() => setHoveredVertexIdx(idx)}
                   onPointerLeave={() => setHoveredVertexIdx((cur) => (cur === idx ? null : cur))}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (editableShape.kind === 'contour') {
-                      removeSimpleContourVertex(editableShape.itemId, idx);
-                    } else {
-                      removeSimpleRebarVertex(editableShape.itemId, idx);
-                    }
-                  }}
+                  onContextMenu={
+                    editableShape.allowInsertDelete
+                      ? (e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (editableShape.kind === 'contour') {
+                            removeSimpleContourVertex(editableShape.itemId, idx);
+                          } else if (editableShape.kind === 'rebar') {
+                            removeSimpleRebarVertex(editableShape.itemId, idx);
+                          }
+                        }
+                      : undefined
+                  }
                   onPointerDown={(e) => {
                     if (e.button !== 0) return;
                     e.stopPropagation();
@@ -800,7 +1076,11 @@ export function CanvasView() {
                   >
                     {label}
                   </text>
-                  <title>{`顶点 V${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)}) · 拖拽移动 · 右键删除`}</title>
+                  <title>
+                    {editableShape.kind === 'guide'
+                      ? `端点 P${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)}) · 拖拽移动`
+                      : `顶点 V${idx + 1} (${Math.round(v.x)}, ${Math.round(v.y)}) · 拖拽移动 · 右键删除`}
+                  </title>
                 </g>
               );
             })}
@@ -906,12 +1186,12 @@ export function CanvasView() {
                   </g>
                 );
               }
-              const len = Math.round(
-                Math.hypot(
-                  drawPreview.end.x - drawPreview.start.x,
-                  drawPreview.end.y - drawPreview.start.y,
-                ),
-              );
+              const isGuide = drawPreview.tool === 'drawGuide';
+              const strokeColor = isGuide ? '#c084fc' : '#f97316';
+              const dx = drawPreview.end.x - drawPreview.start.x;
+              const dy = drawPreview.end.y - drawPreview.start.y;
+              const len = Math.round(Math.hypot(dx, dy));
+              const angle = ((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1);
               return (
                 <g pointerEvents="none">
                   <line
@@ -919,29 +1199,32 @@ export function CanvasView() {
                     y1={s.y}
                     x2={e.x}
                     y2={e.y}
-                    stroke="#f97316"
-                    strokeWidth={3}
-                    strokeDasharray="6 4"
+                    stroke={strokeColor}
+                    strokeWidth={isGuide ? 2.2 : 3}
+                    strokeDasharray={isGuide ? '10 4 2 4' : '6 4'}
                     strokeLinecap="round"
                   />
-                  <circle cx={s.x} cy={s.y} r={4} fill="#f97316" />
-                  <circle cx={e.x} cy={e.y} r={4} fill="#f97316" />
+                  <circle cx={s.x} cy={s.y} r={4} fill={strokeColor} />
+                  <circle cx={e.x} cy={e.y} r={4} fill={strokeColor} />
                   <text
                     x={(s.x + e.x) / 2}
                     y={(s.y + e.y) / 2 - 10}
                     textAnchor="middle"
-                    fill="#f97316"
+                    fill={strokeColor}
                     fontSize={12}
                     fontWeight={600}
                   >
-                    L = {len} mm
+                    {isGuide ? `L = ${len} mm · ${angle}°` : `L = ${len} mm`}
                   </text>
                 </g>
               );
             })()
           : null}
 
-        {!constructionPath && !groups.some((g) => results[g.id]?.rebars?.length) && !controlPoints.length ? (
+        {!constructionPath &&
+        !guideItems.length &&
+        !groups.some((g) => results[g.id]?.rebars?.length) &&
+        !controlPoints.length ? (
           <text x={size.w / 2} y={size.h / 2} textAnchor="middle" fill={canvasColors.empty} fontSize={14}>
             还没有可显示的几何结果
           </text>

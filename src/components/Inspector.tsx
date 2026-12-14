@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GraphNode, Item, Vec2 } from '../model';
+import type { GraphNode, GuideLineMode, Item, Vec2 } from '../model';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
-import { exposedParamNodesFor, exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
+import {
+  POINT_PICK_OPTIONS,
+  exposedParamNodesFor,
+  exprInputCount,
+  getNodeDef,
+  getNodeInputs,
+} from '../nodes';
 import { useAppStore } from '../store';
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -420,6 +426,310 @@ function SimpleRebarInspector({ item }: { item: Item }) {
   );
 }
 
+function GuideLineInspector({ item }: { item: Item }) {
+  const items = useAppStore((s) => s.items);
+  const results = useAppStore((s) => s.results);
+  const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const updateGuideLine = useAppStore((s) => s.updateGuideLine);
+
+  const data = item.guideLine!;
+  const mode: GuideLineMode = data.mode ?? 'segment';
+  const result = results[item.id];
+  const issues = result?.issues ?? [];
+  const dx = data.p1.x - data.p0.x;
+  const dy = data.p1.y - data.p0.y;
+  const length = Math.hypot(dx, dy);
+  const angle = length > 1e-6 ? ((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1) : '—';
+
+  const cItem = items.find((i) => i.kind === 'construction');
+  const cOuter = cItem ? results[cItem.id]?.construction?.outer : undefined;
+  const cBox = cOuter ? bboxOfLoop(cOuter) : null;
+
+  const axisVal = Number.isFinite(data.value)
+    ? Number(data.value)
+    : mode === 'horizontal'
+      ? data.p0.y
+      : data.p0.x;
+
+  const eyebrowText =
+    mode === 'horizontal'
+      ? '辅助线（水平）'
+      : mode === 'vertical'
+        ? '辅助线（竖直）'
+        : '辅助线（两点直线）';
+
+  return (
+    <div className="inspector">
+      <div className="inspector-head">
+        <div>
+          <div className="inspector-eyebrow">{eyebrowText}</div>
+          <input
+            className="title-input"
+            value={item.name}
+            onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
+          />
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">基本属性</div>
+        <div className="field">
+          <label>辅助线类型</label>
+          <select
+            className="ref-select"
+            value={mode}
+            onChange={(e) => updateGuideLine(item.id, { mode: e.target.value as GuideLineMode })}
+          >
+            <option value="horizontal">水平线（Y 固定，自动贯通轮廓）</option>
+            <option value="vertical">竖直线（X 固定，自动贯通轮廓）</option>
+            <option value="segment">两点直线（任意倾角）</option>
+          </select>
+        </div>
+        <div className="field row">
+          <label>可见</label>
+          <input
+            type="checkbox"
+            checked={item.visible}
+            onChange={(e) => updateItemMeta(item.id, { visible: e.target.checked })}
+          />
+        </div>
+        <div className="field row">
+          <label>颜色</label>
+          <input
+            type="color"
+            value={item.color ?? '#c084fc'}
+            onChange={(e) => updateItemMeta(item.id, { color: e.target.value })}
+          />
+        </div>
+        {mode === 'segment' ? (
+          <div className="stat-grid">
+            <Stat label="长度" value={`${length.toFixed(1)} mm`} />
+            <Stat label="倾角" value={angle === '—' ? '—' : `${angle}°`} />
+          </div>
+        ) : (
+          <div className="stat-grid">
+            <Stat label="方向" value={mode === 'horizontal' ? '水平 (0°)' : '竖直 (90°)'} />
+            <Stat
+              label={mode === 'horizontal' ? '高度 Y' : '位置 X'}
+              value={`${axisVal.toFixed(1)} mm`}
+            />
+          </div>
+        )}
+      </div>
+
+      {mode === 'horizontal' ? (
+        <div className="section">
+          <div className="section-title">位置设置 (mm)</div>
+          <div className="param-row">
+            <div className="param-label">
+              <span>高度 Y</span>
+              <code>Y = {Math.round(axisVal)}</code>
+            </div>
+            <div className="param-value">
+              <input
+                type="number"
+                step={10}
+                value={axisVal}
+                onChange={(e) => updateGuideLine(item.id, { value: Number(e.target.value) })}
+              />
+              <span>mm</span>
+            </div>
+          </div>
+          {cBox ? (
+            <div className="quick-chip-row">
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={() => updateGuideLine(item.id, { value: Math.round(cBox.minY) })}
+              >
+                底边 ({Math.round(cBox.minY)})
+              </button>
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={() =>
+                  updateGuideLine(item.id, { value: Math.round((cBox.minY + cBox.maxY) / 2) })
+                }
+              >
+                居中 ({Math.round((cBox.minY + cBox.maxY) / 2)})
+              </button>
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={() => updateGuideLine(item.id, { value: Math.round(cBox.maxY) })}
+              >
+                顶边 ({Math.round(cBox.maxY)})
+              </button>
+            </div>
+          ) : null}
+          <div className="muted" style={{ marginTop: 6 }}>
+            水平辅助线会自动延伸贯通外轮廓；在图形中可直接按住上下拖动，节点图中配合「求交 + 点筛选」取所需交点。
+          </div>
+        </div>
+      ) : mode === 'vertical' ? (
+        <div className="section">
+          <div className="section-title">位置设置 (mm)</div>
+          <div className="param-row">
+            <div className="param-label">
+              <span>位置 X</span>
+              <code>X = {Math.round(axisVal)}</code>
+            </div>
+            <div className="param-value">
+              <input
+                type="number"
+                step={10}
+                value={axisVal}
+                onChange={(e) => updateGuideLine(item.id, { value: Number(e.target.value) })}
+              />
+              <span>mm</span>
+            </div>
+          </div>
+          {cBox ? (
+            <div className="quick-chip-row">
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={() => updateGuideLine(item.id, { value: Math.round(cBox.minX) })}
+              >
+                左边 ({Math.round(cBox.minX)})
+              </button>
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={() =>
+                  updateGuideLine(item.id, { value: Math.round((cBox.minX + cBox.maxX) / 2) })
+                }
+              >
+                居中 ({Math.round((cBox.minX + cBox.maxX) / 2)})
+              </button>
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={() => updateGuideLine(item.id, { value: Math.round(cBox.maxX) })}
+              >
+                右边 ({Math.round(cBox.maxX)})
+              </button>
+            </div>
+          ) : null}
+          <div className="muted" style={{ marginTop: 6 }}>
+            竖直辅助线会自动延伸贯通外轮廓；在图形中可直接按住左右拖动，节点图中配合「求交 + 点筛选」取所需交点。
+          </div>
+        </div>
+      ) : (
+        <div className="section">
+          <div className="section-title">端点坐标 (mm)</div>
+          <div className="vertex-table">
+            <div className="vertex-row">
+              <span className="vertex-tag">P1</span>
+              <label className="xy-field">
+                <span>X</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={data.p0.x}
+                  onChange={(e) =>
+                    updateGuideLine(item.id, {
+                      p0: { x: Number(e.target.value), y: data.p0.y },
+                    })
+                  }
+                />
+              </label>
+              <label className="xy-field">
+                <span>Y</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={data.p0.y}
+                  onChange={(e) =>
+                    updateGuideLine(item.id, {
+                      p0: { x: data.p0.x, y: Number(e.target.value) },
+                    })
+                  }
+                />
+              </label>
+            </div>
+            <div className="vertex-row">
+              <span className="vertex-tag">P2</span>
+              <label className="xy-field">
+                <span>X</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={data.p1.x}
+                  onChange={(e) =>
+                    updateGuideLine(item.id, {
+                      p1: { x: Number(e.target.value), y: data.p1.y },
+                    })
+                  }
+                />
+              </label>
+              <label className="xy-field">
+                <span>Y</span>
+                <input
+                  type="number"
+                  step={10}
+                  value={data.p1.y}
+                  onChange={(e) =>
+                    updateGuideLine(item.id, {
+                      p1: { x: data.p1.x, y: Number(e.target.value) },
+                    })
+                  }
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="quick-chip-row" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="ghost-button compact-button"
+              onClick={() => updateGuideLine(item.id, { mode: 'horizontal' })}
+              title="切换为自动贯通的水平辅助线"
+            >
+              转为水平线
+            </button>
+            <button
+              type="button"
+              className="ghost-button compact-button"
+              onClick={() => updateGuideLine(item.id, { mode: 'vertical' })}
+              title="切换为自动贯通的竖直辅助线"
+            >
+              转为竖直线
+            </button>
+            <button
+              type="button"
+              className="ghost-button compact-button"
+              onClick={() =>
+                updateGuideLine(item.id, { p0: data.p1, p1: data.p0 })
+              }
+              title="交换起点与终点（反转方向向量）"
+            >
+              翻转方向
+            </button>
+          </div>
+          <div className="muted" style={{ marginTop: 6 }}>
+            提示：在图形中可直接拖拽 P1 / P2 端点；钢筋节点图中可通过「辅助线引用」节点引用本直线。
+          </div>
+        </div>
+      )}
+
+      <div className="section">
+        <div className="section-title">检查 {issues.length ? `(${issues.length})` : ''}</div>
+        {issues.length ? (
+          issues.map((issue) => (
+            <div key={issue.id} className={`issue-row ${issue.severity}`}>
+              <span className="issue-code">{issue.code}</span>
+              <span>{issue.message}</span>
+            </div>
+          ))
+        ) : (
+          <div className="muted">辅助线有效。</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ItemInspector({ item }: { item: Item }) {
   const appMode = useAppStore((s) => s.appMode);
   const results = useAppStore((s) => s.results);
@@ -449,6 +759,7 @@ function ItemInspector({ item }: { item: Item }) {
   const refs = item.graph.nodes.filter((n) => n.data.kind.startsWith('ref.'));
   const currentIndex = items.findIndex((i) => i.id === item.id);
   const earlier = items.slice(0, Math.max(0, currentIndex));
+  const guideTargets = items.filter((i) => i.kind === 'guide');
   const rebarTargets = earlier.filter((i) => i.kind === 'rebar');
   const paramTargets = earlier.filter(
     (i) => exposedParamNodesFor(i.graph.nodes, 'number').length > 0,
@@ -664,6 +975,41 @@ function ItemInspector({ item }: { item: Item }) {
                     ) : null}
                   </div>
                   <div className="ref-card-fixed">构造线（固定）</div>
+                </div>
+              );
+            }
+
+            if (node.data.kind === 'ref.guideLine') {
+              const targetId = String(node.data.props.targetItemId ?? '');
+              const validTarget = guideTargets.some((t) => t.id === targetId);
+              return (
+                <div className={`ref-card ${!validTarget ? 'is-unbound' : ''}`} key={node.id}>
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">{displayLabel}</span>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(node.id)}
+                        title="定位到节点图（可改显示名）"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
+                  </div>
+                  <select
+                    className="ref-select"
+                    value={validTarget ? targetId : ''}
+                    onChange={(e) =>
+                      updateNodeProps(item.id, node.id, { targetItemId: e.target.value })
+                    }
+                  >
+                    <option value="">未选择辅助线</option>
+                    {guideTargets.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               );
             }
@@ -915,6 +1261,7 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
 
   const currentIndex = items.findIndex((i) => i.id === item.id);
   const earlier = items.slice(0, Math.max(0, currentIndex));
+  const guideTargets = items.filter((i) => i.kind === 'guide');
   const paramTargets = earlier.filter(
     (i) => exposedParamNodesFor(i.graph.nodes, 'number').length > 0,
   );
@@ -1180,6 +1527,37 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
         </div>
       ) : null}
 
+      {node.data.kind === 'ref.guideLine' ? (
+        <div className="section">
+          <div className="section-title">引用设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：中心轴线、弯起基准线、支座线"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>目标辅助线</label>
+            <select
+              value={String(node.data.props.targetItemId ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { targetItemId: e.target.value })}
+            >
+              <option value="">未选择</option>
+              {guideTargets.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="muted">
+            输出直线可直接接入求交、投影、撞停、曲线偏移或曲线取点等几何节点，同时提供起点、终点、方向向量与长度。
+          </div>
+        </div>
+      ) : null}
+
       {node.data.kind === 'ref.rebarGroup' ? (
         <div className="section">
           <div className="section-title">引用设置</div>
@@ -1234,6 +1612,28 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
             />
           </div>
           <div className="muted">按勾选顺序合并各钢筋组的钢筋列表，仅可选择列表中更靠前的钢筋组。</div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'point.pick' ? (
+        <div className="section">
+          <div className="section-title">筛选设置</div>
+          <div className="field">
+            <label>挑选规则</label>
+            <select
+              value={String(node.data.props.mode ?? 'minX')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { mode: e.target.value })}
+            >
+              {POINT_PICK_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="muted">
+            常接在「求交」之后，用于从辅助线与外轮廓或钢筋组的多个交点中稳定挑出目标点。按序号取值时 0 表示第 1 个，负数（如 -1）表示倒数第 1 个。
+          </div>
         </div>
       ) : null}
 
@@ -1998,6 +2398,8 @@ export function Inspector() {
         {item ? (
           item.kind === 'construction' && item.simpleContour ? (
             <SimpleContourInspector item={item} />
+          ) : item.kind === 'guide' && item.guideLine ? (
+            <GuideLineInspector item={item} />
           ) : item.kind === 'rebar' && item.simpleRebar ? (
             <SimpleRebarInspector item={item} />
           ) : appMode === 'capbeam' && capBeamEditing && item.kind === 'construction' ? (

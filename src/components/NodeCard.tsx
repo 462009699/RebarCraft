@@ -1,6 +1,12 @@
 import { useEffect } from 'react';
 import { Handle, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { exposedParamNodesFor, exprInputCount, getNodeDef, getNodeInputs } from '../nodes';
+import {
+  POINT_PICK_OPTIONS,
+  exposedParamNodesFor,
+  exprInputCount,
+  getNodeDef,
+  getNodeInputs,
+} from '../nodes';
 import type { GraphNode, PortDef } from '../model';
 import { useAppStore } from '../store';
 
@@ -277,6 +283,15 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
         </div>
       ) : null}
 
+      {data.kind === 'ref.guideLine' ? (
+        <div className="node-extra node-ref">
+          {String(props.label ?? '').trim() ? (
+            <span className="node-ref-alias">{String(props.label)} · </span>
+          ) : null}
+          {targetItem ? targetItem.name : '未选择辅助线'}
+        </div>
+      ) : null}
+
       {data.kind === 'ref.rebarGroup' ? (
         <div className="node-extra node-ref">
           {String(props.label ?? '').trim() ? (
@@ -292,6 +307,23 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
             <span className="node-ref-alias">{String(props.label)} · </span>
           ) : null}
           {multiTargetNames.length ? multiTargetNames.join('、') : '未选择钢筋组'}
+        </div>
+      ) : null}
+
+      {data.kind === 'point.pick' ? (
+        <div className="node-extra">
+          <select
+            className="nodrag node-select"
+            value={String(props.mode ?? 'minX')}
+            onChange={(e) => updateNodeProps(data.itemId, id, { mode: e.target.value })}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {POINT_PICK_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
       ) : null}
 

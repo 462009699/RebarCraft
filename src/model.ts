@@ -132,14 +132,25 @@ export interface PolylineRebarData {
   closed?: boolean;
 }
 
+export type GuideLineMode = 'segment' | 'horizontal' | 'vertical';
+
+export interface GuideLineData {
+  mode?: GuideLineMode;
+  p0: Vec2;
+  p1: Vec2;
+  /** mode === 'horizontal' 时的 Y 坐标，mode === 'vertical' 时的 X 坐标 */
+  value?: number;
+}
+
 export interface Item {
   id: string;
-  kind: 'construction' | 'rebar';
+  kind: 'construction' | 'guide' | 'rebar';
   name: string;
   color?: string;
   visible: boolean;
   simpleContour?: PolygonContourData;
   simpleRebar?: PolylineRebarData;
+  guideLine?: GuideLineData;
   graph: {
     nodes: GraphNode[];
     edges: GraphEdge[];
@@ -161,6 +172,7 @@ export interface Issue {
 export interface ItemResult {
   itemId: string;
   construction?: Construction;
+  guideLine?: LineCurve;
   rebars?: Rebar[];
   nodeOutputs?: Record<string, Record<string, any>>;
   issues: Issue[];

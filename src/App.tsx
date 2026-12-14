@@ -130,7 +130,7 @@ export default function App() {
   const canShowGraph =
     appMode === 'library' &&
     view === 'graph' &&
-    Boolean(selectedItem && !selectedItem.simpleContour && !selectedItem.simpleRebar);
+    Boolean(selectedItem && selectedItem.kind === 'rebar' && !selectedItem.simpleRebar);
 
   return (
     <div className="app">

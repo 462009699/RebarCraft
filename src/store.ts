@@ -1,5 +1,5 @@
 import { addEdge, applyEdgeChanges, applyNodeChanges, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react';
-import { arcPoint } from './geometry';
+import { arcPoint, bboxOfLoop } from './geometry';
 import { create } from 'zustand';
 import { evaluateAll } from './engine';
 import {
@@ -9,7 +9,7 @@ import {
   getNodeDef,
   getNodeInputs,
 } from './nodes';
-import type { Construction, GraphEdge, GraphNode, Item, ItemResult, Vec2 } from './model';
+import type { Construction, GraphEdge, GraphNode, GuideLineData, GuideLineMode, Item, ItemResult, Vec2 } from './model';
 import defaultProject from './defaultProject.json';
 import {
   deleteTemplate,
@@ -58,7 +58,7 @@ const LIBRARY_SCENE_STORAGE_KEY = 'rebar-library-scene-v1';
 const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f472b6'];
 
 export type { RebarGroupExport };
-export type CanvasTool = 'select' | 'drawContour' | 'drawRebar';
+export type CanvasTool = 'select' | 'drawContour' | 'drawRebar' | 'drawGuide';
 
 export type EvalMode = 'auto' | 'manual';
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -244,6 +244,15 @@ export interface AppState {
   ) => void;
   insertSimpleRebarVertex: (itemId: string, afterIndex: number, point: Vec2) => void;
   removeSimpleRebarVertex: (itemId: string, index: number) => void;
+  addGuideLine: (
+    p0: Vec2,
+    p1: Vec2,
+    name?: string,
+    mode?: GuideLineMode,
+    value?: number,
+  ) => void;
+  addAxisGuideLine: (mode: 'horizontal' | 'vertical', value?: number) => void;
+  updateGuideLine: (itemId: string, patch: Partial<GuideLineData>) => void;
 
   refreshLibrary: () => Promise<void>;
   loadLibraryDetail: (id: string, openGraphView?: boolean) => Promise<void>;
@@ -288,6 +297,20 @@ function cleanItems(items: Item[]): Item[] {
             })),
             diameter: Number(item.simpleRebar.diameter) || 16,
             ...(item.simpleRebar.closed ? { closed: true } : {}),
+          },
+        }
+      : {}),
+    ...(item.guideLine
+      ? {
+          guideLine: {
+            ...(item.guideLine.mode && item.guideLine.mode !== 'segment'
+              ? { mode: item.guideLine.mode }
+              : {}),
+            p0: { x: Number(item.guideLine.p0.x), y: Number(item.guideLine.p0.y) },
+            p1: { x: Number(item.guideLine.p1.x), y: Number(item.guideLine.p1.y) },
+            ...(Number.isFinite(item.guideLine.value)
+              ? { value: Number(item.guideLine.value) }
+              : {}),
           },
         }
       : {}),
@@ -459,7 +482,12 @@ function makeBlankDetailItem(): Item {
 export function saveLibraryScene(items: Item[]) {
   try {
     const testItems = cleanItems(
-      items.filter((i) => (i.kind === 'construction' && i.simpleContour) || Boolean(i.simpleRebar)),
+      items.filter(
+        (i) =>
+          (i.kind === 'construction' && i.simpleContour) ||
+          i.kind === 'guide' ||
+          Boolean(i.simpleRebar),
+      ),
     );
     localStorage.setItem(LIBRARY_SCENE_STORAGE_KEY, JSON.stringify({ version: 1, items: testItems }));
   } catch {
@@ -535,7 +563,10 @@ function loadSavedCapBeam(): CapBeamProject | null {
       list.map((e) => ({
         ...e,
         kind,
-        rebarGroups: cleanItems(e.rebarGroups ?? []).map((g) => ({ ...g, kind: 'rebar' })),
+        rebarGroups: cleanItems(e.rebarGroups ?? []).map((g) => ({
+          ...g,
+          kind: g.kind === 'guide' ? 'guide' : 'rebar',
+        })),
       }));
     const L = Number(parsed.params.length) || 12100;
     return {
@@ -652,7 +683,14 @@ function clearInvalidRefs(items: Item[]): Item[] {
       if (!kind.startsWith('ref.') || kind === 'ref.construction') return node;
       const props = { ...node.data.props };
       let nodeChanged = false;
-      if (kind === 'ref.rebarGroups') {
+      if (kind === 'ref.guideLine') {
+        const targetId = String(props.targetItemId ?? '');
+        const valid = items.some((i) => i.id === targetId && i.kind === 'guide');
+        if (targetId && !valid) {
+          props.targetItemId = '';
+          nodeChanged = true;
+        }
+      } else if (kind === 'ref.rebarGroups') {
         const ids = Array.isArray(props.targetItemIds)
           ? props.targetItemIds.map((id: unknown) => String(id))
           : [];
@@ -812,6 +850,16 @@ function newNode(
     }
   }
 
+  if (kind === 'ref.guideLine') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'ref.guideLine').length
+      : 0;
+    props.label = `辅助线 ${count + 1}`;
+    const guides = items.filter((i) => i.kind === 'guide');
+    if (guides.length) props.targetItemId = guides[guides.length - 1].id;
+  }
+
   if (kind === 'ref.rebarGroup') {
     const current = items.find((i) => i.id === itemId);
     const count = current
@@ -911,7 +959,7 @@ function syncGroupsIntoCapBeam(
   editing: NonNullable<CapBeamEditingTarget>,
   items: Item[],
 ): CapBeamProject {
-  const groups = items.filter((i) => i.kind === 'rebar');
+  const groups = items.filter((i) => i.kind === 'rebar' || i.kind === 'guide');
   if (editing.kind === 'skeleton') {
     return {
       ...project,
@@ -932,7 +980,7 @@ export const useAppStore = create<AppState>((set, get) => {
   const isLibraryDetailEdited = (state: AppState, items: Item[], itemId: string): boolean => {
     if (state.appMode !== 'library') return false;
     const item = items.find((i) => i.id === itemId);
-    return Boolean(item && !item.simpleContour && !item.simpleRebar);
+    return Boolean(item && item.kind === 'rebar' && !item.simpleRebar);
   };
 
   const commit = (items: Item[], editedId: string, evaluate = true, markDirty = true) => {
@@ -1027,7 +1075,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const capBeamEvaluated = evaluateCapBeamProject(nextCapBeam);
       if (state.appMode === 'capbeam' && state.capBeamEditing) {
         const cItem = getCapBeamVirtualConstructionItem(nextCapBeam, state.capBeamEditing);
-        const groups = state.items.filter((i) => i.kind === 'rebar');
+        const groups = state.items.filter((i) => i.kind === 'rebar' || i.kind === 'guide');
         const nextItems = [cItem, ...groups];
         const override = getCapBeamOverrideConstruction(nextCapBeam, state.capBeamEditing);
         const results = evaluateAll(nextItems, override);
@@ -1045,7 +1093,7 @@ export const useAppStore = create<AppState>((set, get) => {
     } else {
       if (state.appMode === 'capbeam' && state.capBeamEditing) {
         const cItem = getCapBeamVirtualConstructionItem(nextCapBeam, state.capBeamEditing);
-        const groups = state.items.filter((i) => i.kind === 'rebar');
+        const groups = state.items.filter((i) => i.kind === 'rebar' || i.kind === 'guide');
         const nextItems = [cItem, ...groups];
         set({
           capBeam: nextCapBeam,
@@ -1217,7 +1265,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const capBeamEvaluated = evaluateCapBeamProject(nextCapBeam);
       if (state.appMode === 'capbeam' && state.capBeamEditing?.kind === 'stirrup') {
         const cItem = getCapBeamVirtualConstructionItem(nextCapBeam, state.capBeamEditing);
-        const groups = state.items.filter((i) => i.kind === 'rebar');
+        const groups = state.items.filter((i) => i.kind === 'rebar' || i.kind === 'guide');
         const nextItems = [cItem, ...groups];
         const override = getCapBeamOverrideConstruction(nextCapBeam, state.capBeamEditing);
         set({
@@ -1902,7 +1950,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const state = get();
       const target = state.items.find((i) => i.id === id);
       if (!target || target.kind === 'construction') return;
-      if (state.appMode === 'library' && !target.simpleRebar) return;
+      if (state.appMode === 'library' && !target.simpleRebar && target.kind !== 'guide') return;
       const dependents = state.items.filter(
         (item) =>
           item.id !== id &&
@@ -1966,7 +2014,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const detailDirty =
         state.libraryDetailDirty ||
         (state.appMode === 'library' &&
-          Boolean(target && !target.simpleContour && !target.simpleRebar));
+          Boolean(target && target.kind === 'rebar' && !target.simpleRebar));
       if (editing) {
         const nextCapBeam = syncGroupsIntoCapBeam(state.capBeam, editing, nextItems);
         set({
@@ -2266,6 +2314,149 @@ export const useAppStore = create<AppState>((set, get) => {
       get().updateSimpleRebar(itemId, { vertices: next });
     },
 
+    addGuideLine: (p0, p1, name, mode = 'segment', value) => {
+      const state = get();
+      const existing = state.items;
+      const guideCount = existing.filter((i) => i.kind === 'guide').length;
+      const id = `guide_${uid().slice(0, 8)}`;
+      const round2 = (n: number) => Math.round(Number(n) * 100) / 100;
+      const defaultName =
+        mode === 'horizontal'
+          ? `水平辅助线 ${guideCount + 1}`
+          : mode === 'vertical'
+            ? `竖直辅助线 ${guideCount + 1}`
+            : `辅助线 ${guideCount + 1}`;
+      const resolvedValue =
+        value !== undefined
+          ? round2(value)
+          : mode === 'horizontal'
+            ? round2((p0.y + p1.y) / 2)
+            : mode === 'vertical'
+              ? round2((p0.x + p1.x) / 2)
+              : undefined;
+      const item: Item = {
+        id,
+        kind: 'guide',
+        name: name?.trim() || defaultName,
+        color: '#c084fc',
+        visible: true,
+        guideLine: {
+          mode,
+          p0: { x: round2(p0.x), y: round2(p0.y) },
+          p1: { x: round2(p1.x), y: round2(p1.y) },
+          ...(resolvedValue !== undefined ? { value: resolvedValue } : {}),
+        },
+        graph: { nodes: [], edges: [] },
+      };
+      const firstRebarIdx = existing.findIndex((i) => i.kind === 'rebar');
+      const next =
+        firstRebarIdx >= 0
+          ? [...existing.slice(0, firstRebarIdx), item, ...existing.slice(firstRebarIdx)]
+          : [...existing, item];
+      commit(next, id);
+      set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' });
+    },
+
+    addAxisGuideLine: (mode, value) => {
+      const state = get();
+      const cItem = state.items.find((i) => i.kind === 'construction');
+      const outer = cItem ? state.results[cItem.id]?.construction?.outer : undefined;
+      const box = outer ? bboxOfLoop(outer) : null;
+      const minX = box ? box.minX : 0;
+      const maxX = box ? box.maxX : 12000;
+      const minY = box ? box.minY : 0;
+      const maxY = box ? box.maxY : 2200;
+      if (mode === 'horizontal') {
+        const y = value !== undefined ? value : Math.round((minY + maxY) / 2);
+        get().addGuideLine({ x: minX, y }, { x: maxX, y }, undefined, 'horizontal', y);
+      } else {
+        const x = value !== undefined ? value : Math.round((minX + maxX) / 2);
+        get().addGuideLine({ x, y: minY }, { x, y: maxY }, undefined, 'vertical', x);
+      }
+    },
+
+    updateGuideLine: (itemId, patch) => {
+      const state = get();
+      const target = state.items.find((i) => i.id === itemId && i.kind === 'guide');
+      if (!target?.guideLine) return;
+      const round2 = (n: number) => Math.round(Number(n) * 100) / 100;
+      const prev = target.guideLine;
+      const prevMode: GuideLineMode = prev.mode ?? 'segment';
+      const nextMode: GuideLineMode = patch.mode ?? prevMode;
+      const evaluated = state.results[itemId]?.guideLine;
+
+      let nextP0 = patch.p0 ? { x: round2(patch.p0.x), y: round2(patch.p0.y) } : prev.p0;
+      let nextP1 = patch.p1 ? { x: round2(patch.p1.x), y: round2(patch.p1.y) } : prev.p1;
+      let nextValue =
+        patch.value !== undefined
+          ? round2(patch.value)
+          : prev.value;
+
+      if (patch.mode && patch.mode !== prevMode) {
+        const cItem = state.items.find((i) => i.kind === 'construction');
+        const outer = cItem ? state.results[cItem.id]?.construction?.outer : undefined;
+        const box = outer ? bboxOfLoop(outer) : null;
+        if (nextMode === 'horizontal') {
+          const y =
+            patch.value !== undefined
+              ? round2(patch.value)
+              : prevMode === 'segment'
+                ? round2((prev.p0.y + prev.p1.y) / 2)
+                : box
+                  ? round2((box.minY + box.maxY) / 2)
+                  : round2(prev.p0.y);
+          nextValue = y;
+          nextP0 = { x: box ? round2(box.minX) : prev.p0.x, y };
+          nextP1 = { x: box ? round2(box.maxX) : prev.p1.x, y };
+        } else if (nextMode === 'vertical') {
+          const x =
+            patch.value !== undefined
+              ? round2(patch.value)
+              : prevMode === 'segment'
+                ? round2((prev.p0.x + prev.p1.x) / 2)
+                : box
+                  ? round2((box.minX + box.maxX) / 2)
+                  : round2(prev.p0.x);
+          nextValue = x;
+          nextP0 = { x, y: box ? round2(box.minY) : prev.p0.y };
+          nextP1 = { x, y: box ? round2(box.maxY) : prev.p1.y };
+        } else if (nextMode === 'segment' && evaluated) {
+          const minX = box ? box.minX : evaluated.p0.x;
+          const maxX = box ? box.maxX : evaluated.p1.x;
+          const minY = box ? box.minY : evaluated.p0.y;
+          const maxY = box ? box.maxY : evaluated.p1.y;
+          if (prevMode === 'horizontal') {
+            const y = round2(prev.value ?? prev.p0.y);
+            nextP0 = { x: round2(minX), y };
+            nextP1 = { x: round2(maxX), y };
+          } else if (prevMode === 'vertical') {
+            const x = round2(prev.value ?? prev.p0.x);
+            nextP0 = { x, y: round2(minY) };
+            nextP1 = { x, y: round2(maxY) };
+          }
+        }
+      } else if (patch.value !== undefined) {
+        if (nextMode === 'horizontal') {
+          nextP0 = { ...nextP0, y: round2(patch.value) };
+          nextP1 = { ...nextP1, y: round2(patch.value) };
+        } else if (nextMode === 'vertical') {
+          nextP0 = { ...nextP0, x: round2(patch.value) };
+          nextP1 = { ...nextP1, x: round2(patch.value) };
+        }
+      }
+
+      const nextGuide: GuideLineData = {
+        mode: nextMode,
+        p0: nextP0,
+        p1: nextP1,
+        ...(nextValue !== undefined ? { value: nextValue } : {}),
+      };
+      const next = state.items.map((item) =>
+        item.id === itemId ? { ...item, guideLine: nextGuide } : item,
+      );
+      commit(next, itemId);
+    },
+
     refreshLibrary: async () => {
       set({ libraryLoading: true });
       try {
@@ -2286,7 +2477,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const detail = await fetchTemplate(id);
         const state = get();
         const baseItems = state.items.filter(
-          (i) => i.kind === 'construction' || Boolean(i.simpleRebar),
+          (i) => i.kind === 'construction' || i.kind === 'guide' || Boolean(i.simpleRebar),
         );
         const detailId = `lib_${uid().slice(0, 8)}`;
         const bound = autoBindGraphRefs(detail.graph, baseItems, detailId);

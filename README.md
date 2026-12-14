@@ -48,8 +48,8 @@ npx tsc -b       # 只做类型检查（改完代码先跑这个，比 build 快
 | 大样库第一层：分组管理与大样预览选择页 | `src/components/LibraryBrowser.tsx` |
 | 大样库第二层：当前编辑大样与测试场景侧栏 | `src/components/LibrarySidebar.tsx` |
 | 右侧属性面板（顶点坐标/对象参数/大样归档/引用/检查/底部保存大样） | `src/components/Inspector.tsx` |
-| 左侧对象列表（外轮廓 + 导入的钢筋组，排序/显隐/重命名） | `src/components/ObjectList.tsx` |
-| 二维画布（缩放平移、顶点拖拽/插删、拖绘外轮廓与测试钢筋） | `src/components/CanvasView.tsx` |
+| 左侧对象列表（外轮廓 + 直线辅助线 + 导入的钢筋组，排序/显隐/重命名） | `src/components/ObjectList.tsx` |
+| 二维画布（缩放平移、顶点拖拽/插删、拖绘外轮廓、直线辅助线与测试钢筋） | `src/components/CanvasView.tsx` |
 | **节点注册表（新增节点改这里）** | `src/nodes.ts`（`NODE_LIST` / `NODE_DEFS`） |
 | 求值引擎（按项目内顺序求值、汇总问题） | `src/engine.ts`（`evaluateAll`） |
 | 表达式节点求值 | `src/expr.ts` |
@@ -172,7 +172,7 @@ CapBeam3DView.tsx           ← React 壳：尺寸监听、主题、工具条、
 
 ## 6. 节点系统
 
-- 注册表：`src/nodes.ts` 的 `NODE_LIST`（当前 60 种节点，`category` 六类：输入 10 / 几何 16 / 钢筋 9 / 引用 7 / 钢筋段落 15 / 输出 2；`kind` 前缀分别是 `param.*`、`math.*`+`point.*`+`vector.*`+`curve.*`+`contour.*`+`geom.*`、`rebar.*`、`ref.*`、`seg.*`、`output.*`）。
+- 注册表：`src/nodes.ts` 的 `NODE_LIST`（当前 62 种节点，`category` 六类：输入 10 / 几何 16 / 钢筋 9 / 引用 9（含 `ref.guideLine` 辅助线引用、`point.pick` 点筛选）/ 钢筋段落 15 / 输出 2；`kind` 前缀分别是 `param.*`、`math.*`+`point.*`+`vector.*`+`curve.*`+`contour.*`+`geom.*`、`rebar.*`、`ref.*`、`seg.*`、`output.*`）。
 - 加节点：往 `NODE_LIST` 里加一项（`kind/label/category/inputs/outputs/defaultProps/evaluate`），`Inspector` 与 `NodeCard` 自动支持；若需要自定义属性面板，在 `Inspector.tsx` 里按 `kind` 加分支（对应「参数设置/控制点设置/引用设置/投影设置」等 section）。
 - 求值纯函数化：`evaluate(inputs, node)` 返回输出 Map，节点间只通过端口传值。
 - 钢筋分段类节点（`seg.*`）依赖 `src/rebarSegments.ts` 的「按方向走一步」模型：直段、弯钩、弧段、沿边绕行、嵌套/分段阵列等。

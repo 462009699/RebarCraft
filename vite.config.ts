@@ -80,6 +80,7 @@ function extractMetaFields(graph: any) {
       let label = customLabel;
       if (!label) {
         if (kind === 'ref.construction') label = '依赖外轮廓';
+        else if (kind === 'ref.guideLine') label = '引用辅助线';
         else if (kind === 'ref.rebarGroup') label = '引用前序钢筋组';
         else if (kind === 'ref.rebarGroups') label = '引用多个钢筋组';
         else if (kind === 'ref.param') label = '引用前序参数';

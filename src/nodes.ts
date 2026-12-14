@@ -147,6 +147,33 @@ const paramValue = (node: GraphNode): number => {
 
 export type ParamRefType = 'number' | 'point';
 
+export type PointPickMode =
+  | 'minX'
+  | 'maxX'
+  | 'minY'
+  | 'maxY'
+  | 'sortXAsc'
+  | 'sortXDesc'
+  | 'sortYAsc'
+  | 'sortYDesc'
+  | 'alongDir'
+  | 'nearest'
+  | 'farthest';
+
+export const POINT_PICK_OPTIONS: Array<{ value: PointPickMode; label: string }> = [
+  { value: 'minX', label: '最左点 (X 最小)' },
+  { value: 'maxX', label: '最右点 (X 最大)' },
+  { value: 'minY', label: '最下点 (Y 最小)' },
+  { value: 'maxY', label: '最上点 (Y 最大)' },
+  { value: 'sortXAsc', label: '按 X 从左到右取第 N 个' },
+  { value: 'sortXDesc', label: '按 X 从右到左取第 N 个' },
+  { value: 'sortYAsc', label: '按 Y 从下到上取第 N 个' },
+  { value: 'sortYDesc', label: '按 Y 从上到下取第 N 个' },
+  { value: 'alongDir', label: '沿方向排序取第 N 个' },
+  { value: 'nearest', label: '距参考点最近' },
+  { value: 'farthest', label: '距参考点最远' },
+];
+
 /**
  * 收集可作为跨对象引用目标的参数节点。
  * - number：数值参数 + 传递参数（中间计算结果）
@@ -678,6 +705,41 @@ const NODE_LIST: NodeDef[] = [
     },
   },
   {
+    kind: 'ref.guideLine',
+    label: '辅助线引用',
+    category: '引用',
+    inputs: [],
+    outputs: [
+      { name: 'curve', label: '直线', type: 'curve' },
+      { name: 'p0', label: '起点', type: 'point' },
+      { name: 'p1', label: '终点', type: 'point' },
+      { name: 'direction', label: '方向', type: 'vector' },
+      { name: 'length', label: '长度', type: 'number' },
+    ],
+    defaultProps: { label: '', targetItemId: '' },
+    evaluate: (_inputs, node, ctx) => {
+      const targetId = String(node.data.props.targetItemId ?? '');
+      const target = ctx.items.find((i) => i.id === targetId && i.kind === 'guide');
+      if (!target) throw new NodeError('G06', '未选择或找不到引用的辅助线');
+      const result = ctx.results[targetId];
+      if (!result || !result.guideLine || !result.valid) {
+        throw new NodeError('G06', '引用的辅助线无效');
+      }
+      const line = result.guideLine;
+      const dx = line.p1.x - line.p0.x;
+      const dy = line.p1.y - line.p0.y;
+      const length = Math.hypot(dx, dy);
+      if (length < 1e-6) throw new NodeError('G06', '引用的辅助线长度为零');
+      return {
+        curve: line,
+        p0: line.p0,
+        p1: line.p1,
+        direction: { x: dx / length, y: dy / length },
+        length,
+      };
+    },
+  },
+  {
     kind: 'ref.param',
     label: '参数引用',
     category: '引用',
@@ -873,6 +935,102 @@ const NODE_LIST: NodeDef[] = [
         point: hit.point,
         tangent: hit.tangent,
         normal: hit.normal,
+      };
+    },
+  },
+  {
+    kind: 'point.pick',
+    label: '点筛选',
+    category: '引用',
+    inputs: [{ name: 'points', label: '点列表', type: 'pointList' }],
+    getInputs: (node) => {
+      const mode = String(node.data.props?.mode ?? 'minX') as PointPickMode;
+      const ports: PortDef[] = [{ name: 'points', label: '点列表', type: 'pointList' }];
+      if (mode === 'alongDir') {
+        ports.push({ name: 'direction', label: '方向', type: 'vector', default: { x: 1, y: 0 } });
+      }
+      if (mode === 'nearest' || mode === 'farthest') {
+        ports.push({ name: 'refPoint', label: '参考点', type: 'point', default: { x: 0, y: 0 } });
+      }
+      if (
+        mode === 'sortXAsc' ||
+        mode === 'sortXDesc' ||
+        mode === 'sortYAsc' ||
+        mode === 'sortYDesc' ||
+        mode === 'alongDir'
+      ) {
+        ports.push({ name: 'index', label: '序号', type: 'number', default: 0 });
+      }
+      return ports;
+    },
+    outputs: [
+      { name: 'point', label: '选中点', type: 'point' },
+      { name: 'sorted', label: '排序列表', type: 'pointList' },
+      { name: 'count', label: '数量', type: 'number' },
+    ],
+    defaultProps: { mode: 'minX' },
+    evaluate: (inputs, node) => {
+      const list = inputs.points as { points: Vec2[] } | undefined;
+      if (!list || !Array.isArray(list.points)) throw new Error('缺少点列表输入');
+      if (!list.points.length) throw new NodeError('G09', '点列表为空，没有可筛选的点');
+      const mode = String(node.data.props?.mode ?? 'minX') as PointPickMode;
+      const pts = [...list.points];
+
+      const cmpNum = (a: number, b: number) => (Math.abs(a - b) <= 1e-6 ? 0 : a - b);
+
+      let sorted = pts;
+      let pickIndex = 0;
+
+      if (mode === 'minX' || mode === 'sortXAsc') {
+        sorted = pts.sort((a, b) => cmpNum(a.x, b.x) || cmpNum(a.y, b.y));
+      } else if (mode === 'maxX' || mode === 'sortXDesc') {
+        sorted = pts.sort((a, b) => cmpNum(b.x, a.x) || cmpNum(a.y, b.y));
+      } else if (mode === 'minY' || mode === 'sortYAsc') {
+        sorted = pts.sort((a, b) => cmpNum(a.y, b.y) || cmpNum(a.x, b.x));
+      } else if (mode === 'maxY' || mode === 'sortYDesc') {
+        sorted = pts.sort((a, b) => cmpNum(b.y, a.y) || cmpNum(a.x, b.x));
+      } else if (mode === 'alongDir') {
+        const dir = vectorInput(inputs, 'direction', '方向');
+        const l = Math.hypot(dir.x, dir.y);
+        if (l < 1e-9) throw new Error('方向向量长度为零');
+        const ux = dir.x / l;
+        const uy = dir.y / l;
+        const px = -uy;
+        const py = ux;
+        sorted = pts.sort(
+          (a, b) =>
+            cmpNum(a.x * ux + a.y * uy, b.x * ux + b.y * uy) ||
+            cmpNum(a.x * px + a.y * py, b.x * px + b.y * py),
+        );
+      } else if (mode === 'nearest' || mode === 'farthest') {
+        const ref = pointInput(inputs, 'refPoint', '参考点');
+        const d2 = (p: Vec2) => (p.x - ref.x) ** 2 + (p.y - ref.y) ** 2;
+        sorted = pts.sort((a, b) =>
+          mode === 'nearest'
+            ? cmpNum(d2(a), d2(b)) || cmpNum(a.x, b.x)
+            : cmpNum(d2(b), d2(a)) || cmpNum(a.x, b.x),
+        );
+      }
+
+      if (
+        mode === 'sortXAsc' ||
+        mode === 'sortXDesc' ||
+        mode === 'sortYAsc' ||
+        mode === 'sortYDesc' ||
+        mode === 'alongDir'
+      ) {
+        const rawIdx = Math.floor(numberInput(inputs, 'index', '序号'));
+        const resolved = rawIdx < 0 ? sorted.length + rawIdx : rawIdx;
+        if (resolved < 0 || resolved >= sorted.length) {
+          throw new Error(`点序号越界：${rawIdx}，共 ${sorted.length} 个点`);
+        }
+        pickIndex = resolved;
+      }
+
+      return {
+        point: sorted[pickIndex],
+        sorted: { points: sorted },
+        count: sorted.length,
       };
     },
   },
@@ -1822,7 +1980,7 @@ export function canConnect(sourceType: ValueType, targetType: ValueType): boolea
   return false;
 }
 
-export function nodesForItem(kind: 'construction' | 'rebar'): NodeDef[] {
+export function nodesForItem(kind: 'construction' | 'guide' | 'rebar'): NodeDef[] {
   return NODE_LIST.filter((def) => {
     if (def.kind === 'output.construction') return kind === 'construction';
     if (def.kind === 'output.rebar') return kind === 'rebar';

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import type { Item } from '../model';
 
@@ -14,6 +14,31 @@ export function ObjectList() {
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
   const reorderItems = useAppStore((s) => s.reorderItems);
   const openTemplates = useAppStore((s) => s.openTemplates);
+  const canvasTool = useAppStore((s) => s.canvasTool);
+  const setCanvasTool = useAppStore((s) => s.setCanvasTool);
+  const addAxisGuideLine = useAppStore((s) => s.addAxisGuideLine);
+  const setView = useAppStore((s) => s.setView);
+
+  const [guideMenuOpen, setGuideMenuOpen] = useState(false);
+  const guideMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!guideMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (guideMenuRef.current && !guideMenuRef.current.contains(e.target as Node)) {
+        setGuideMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGuideMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [guideMenuOpen]);
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
@@ -22,6 +47,7 @@ export function ObjectList() {
   } | null>(null);
 
   const construction = items.find((i) => i.kind === 'construction');
+  const guides = items.filter((i) => i.kind === 'guide');
   const groups = items.filter((i) => i.kind === 'rebar');
 
   const refCount = (item: Item) =>
@@ -40,9 +66,23 @@ export function ObjectList() {
     const errors = result?.issues.filter((i) => i.severity === 'error').length ?? 0;
     const warnings = result?.issues.filter((i) => i.severity === 'warning').length ?? 0;
     const count = item.kind === 'rebar' ? result?.rebars?.length ?? 0 : undefined;
+    const guideMeta =
+      item.kind === 'guide' && item.guideLine
+        ? (item.guideLine.mode ?? 'segment') === 'horizontal'
+          ? `水平 · Y = ${Math.round(item.guideLine.value ?? item.guideLine.p0.y)} mm`
+          : (item.guideLine.mode ?? 'segment') === 'vertical'
+            ? `竖直 · X = ${Math.round(item.guideLine.value ?? item.guideLine.p0.x)} mm`
+            : `直线 · 长 ${Math.round(
+                Math.hypot(
+                  item.guideLine.p1.x - item.guideLine.p0.x,
+                  item.guideLine.p1.y - item.guideLine.p0.y,
+                ),
+              )} mm`
+        : undefined;
     const pending = Boolean(dirty[item.id]);
     const referenced = refCount(item);
     const isRebar = item.kind === 'rebar';
+    const isGuide = item.kind === 'guide';
     return (
       <div
         key={item.id}
@@ -94,12 +134,21 @@ export function ObjectList() {
             ? appMode === 'capbeam' && capBeamEditing
               ? '盖梁参数化轮廓（在右侧修改尺寸）'
               : '选中后可在画布拖动顶点或增删顶点'
-            : '选中后在右侧调整参数 · 拖动调整先后顺序'
+            : isGuide
+              ? '直线辅助线 · 选中后可在画布拖动两端点或右侧改坐标'
+              : '选中后在右侧调整参数 · 拖动调整先后顺序'
         }
       >
         <span
           className="object-color"
-          style={{ background: item.kind === 'construction' ? '#60a5fa' : item.color ?? '#f97316' }}
+          style={{
+            background:
+              item.kind === 'construction'
+                ? '#60a5fa'
+                : isGuide
+                  ? item.color ?? '#c084fc'
+                  : item.color ?? '#f97316',
+          }}
         />
         <span className="object-main">
           <span className="object-name">{item.name}</span>
@@ -112,7 +161,9 @@ export function ObjectList() {
                 : item.simpleContour
                   ? `${item.simpleContour.vertices.length} 个顶点 · 闭合外轮廓`
                   : '闭合外轮廓'
-              : `${count ?? 0} 根钢筋`}
+              : isGuide
+                ? guideMeta
+                : `${count ?? 0} 根钢筋`}
             {referenced ? ` · 被引用 ${referenced}` : ''}
           </span>
         </span>
@@ -131,10 +182,10 @@ export function ObjectList() {
         >
           {item.visible ? '◉' : '○'}
         </button>
-        {item.kind === 'rebar' ? (
+        {isRebar || isGuide ? (
           <button
             className="icon-button danger"
-            title="删除钢筋组"
+            title={isGuide ? '删除辅助线' : '删除钢筋组'}
             onClick={(e) => {
               e.stopPropagation();
               deleteItem(item.id);
@@ -155,6 +206,67 @@ export function ObjectList() {
       </div>
       <div className="object-list">
         {construction ? renderItem(construction) : null}
+        <div className="list-divider">
+          <span>辅助线 ({guides.length})</span>
+          <div className="guide-add-wrap" ref={guideMenuRef}>
+            <button
+              type="button"
+              className={`ghost-button compact-button ${
+                canvasTool === 'drawGuide' || guideMenuOpen ? 'is-active' : ''
+              }`}
+              onClick={() => {
+                if (canvasTool === 'drawGuide') {
+                  setCanvasTool('select');
+                  return;
+                }
+                setGuideMenuOpen((v) => !v);
+              }}
+              title="添加水平、竖直或两点直线辅助线"
+            >
+              {canvasTool === 'drawGuide' ? '取消拖绘' : '+ 添加 ▾'}
+            </button>
+            {guideMenuOpen ? (
+              <div className="guide-add-menu">
+                <button
+                  type="button"
+                  className="guide-add-option"
+                  onClick={() => {
+                    setGuideMenuOpen(false);
+                    addAxisGuideLine('horizontal');
+                  }}
+                >
+                  <span>水平辅助线</span>
+                  <span className="muted">Y 固定</span>
+                </button>
+                <button
+                  type="button"
+                  className="guide-add-option"
+                  onClick={() => {
+                    setGuideMenuOpen(false);
+                    addAxisGuideLine('vertical');
+                  }}
+                >
+                  <span>竖直辅助线</span>
+                  <span className="muted">X 固定</span>
+                </button>
+                <button
+                  type="button"
+                  className="guide-add-option"
+                  onClick={() => {
+                    setGuideMenuOpen(false);
+                    setView('canvas');
+                    setCanvasTool('drawGuide');
+                  }}
+                >
+                  <span>拖绘两点直线</span>
+                  <span className="muted">任意倾角</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {guides.map(renderItem)}
+        {!guides.length ? <div className="empty-hint">暂无辅助线，可点击「+ 添加」新建</div> : null}
         <div className="list-divider">
           <span>钢筋组</span>
           <span>{groups.length}</span>

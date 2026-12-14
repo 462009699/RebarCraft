@@ -142,6 +142,7 @@ export function extractRefSummary(nodes: GraphNode[]): TemplateRefSummary[] {
     let label = customLabel;
     if (!label) {
       if (kind === 'ref.construction') label = '依赖外轮廓';
+      else if (kind === 'ref.guideLine') label = '引用辅助线';
       else if (kind === 'ref.rebarGroup') label = '引用前序钢筋组';
       else if (kind === 'ref.rebarGroups') label = '引用多个钢筋组';
       else if (kind === 'ref.param') label = '引用前序参数';
@@ -189,6 +190,7 @@ export function autoBindGraphRefs(
   targetItemIdForNodes?: string,
 ): { graph: { nodes: GraphNode[]; edges: GraphEdge[] }; unboundCount: number } {
   const rebarItems = availableItems.filter((i) => i.kind === 'rebar');
+  const guideItems = availableItems.filter((i) => i.kind === 'guide');
   const firstRebar = rebarItems[0];
   const lastRebar = rebarItems[rebarItems.length - 1];
   const topCandidate = rebarItems.find((i) => /顶|上/.test(i.name)) ?? firstRebar;
@@ -197,6 +199,7 @@ export function autoBindGraphRefs(
 
   const rebarGroupRefCount = graph.nodes.filter((n) => n.data?.kind === 'ref.rebarGroup').length;
   let seqIndex = 0;
+  let guideSeqIndex = 0;
   let unboundCount = 0;
 
   const nodes = graph.nodes.map((n) => {
@@ -205,7 +208,23 @@ export function autoBindGraphRefs(
     const values = { ...(n.data?.values ?? {}) };
     const itemId = targetItemIdForNodes ?? n.data.itemId;
 
-    if (kind === 'ref.rebarGroup') {
+    if (kind === 'ref.guideLine') {
+      const curId = String(props.targetItemId ?? '');
+      const valid = guideItems.some((i) => i.id === curId);
+      if (!valid) {
+        const label = String(props.label ?? '').trim();
+        const chosen =
+          (label ? guideItems.find((g) => g.name.includes(label) || label.includes(g.name)) : undefined) ??
+          (guideItems.length ? guideItems[guideSeqIndex % guideItems.length] : undefined);
+        guideSeqIndex++;
+        if (chosen) {
+          props.targetItemId = chosen.id;
+        } else {
+          props.targetItemId = '';
+          unboundCount++;
+        }
+      }
+    } else if (kind === 'ref.rebarGroup') {
       const curId = String(props.targetItemId ?? '');
       const valid = rebarItems.some((i) => i.id === curId);
       if (!valid) {
