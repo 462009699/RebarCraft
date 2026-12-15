@@ -3672,3 +3672,561 @@ button {
   padding: 8px;
   text-align: center;
 }
+
+
+/* ---------- Direct Geometry Target Picker (NodeCard) ---------- */
+.node-direct-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.node-direct-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 118px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-input);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.node-direct-trigger.is-bound {
+  border-color: var(--accent-border);
+  background: var(--surface-active);
+  color: var(--accent-soft-2);
+}
+
+.node-direct-trigger.is-empty {
+  border-style: dashed;
+  color: var(--warning-text);
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.node-direct-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-direct-caret {
+  font-size: 9px;
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.node-direct-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  min-width: 170px;
+  max-width: 240px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.node-direct-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.node-direct-option:hover {
+  background: var(--surface-hover);
+}
+
+.node-direct-option.is-selected {
+  background: var(--surface-active);
+  color: var(--text-strongest);
+}
+
+.node-direct-tag {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.node-direct-tag.kind-construction {
+  background: rgba(96, 165, 250, 0.18);
+  color: #60a5fa;
+}
+
+.node-direct-tag.kind-guide {
+  background: rgba(192, 132, 252, 0.18);
+  color: #c084fc;
+}
+
+.node-direct-tag.kind-rebar {
+  background: rgba(249, 115, 22, 0.18);
+  color: #fb923c;
+}
+
+.node-direct-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-direct-check {
+  color: var(--ok);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.node-direct-empty {
+  padding: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.node-direct-clear {
+  margin-top: 3px;
+  padding: 4px 6px;
+  border: none;
+  border-top: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.node-direct-clear:hover {
+  color: var(--danger-text);
+}
+
+/* ---------- Segment Inspector & Canvas Floating Bar ---------- */
+.seg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.seg-list-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.seg-list-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.seg-list-item.is-selected {
+  border-color: var(--warning);
+  background: var(--surface-active);
+}
+
+.seg-list-item.is-error {
+  border-color: var(--danger-border);
+}
+
+.seg-list-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(14, 165, 233, 0.16);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.seg-list-item.is-selected .seg-list-badge,
+.seg-editor-head .seg-list-badge,
+.seg-float-head .seg-list-badge {
+  background: rgba(245, 158, 11, 0.2);
+  color: var(--warning);
+}
+
+.seg-list-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.seg-list-name {
+  font-weight: 500;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seg-list-summary {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seg-editor-box {
+  margin-top: 8px;
+  padding: 9px;
+  border-radius: 7px;
+  border: 1px solid var(--warning);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seg-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seg-editor-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strongest);
+  flex: 1;
+}
+
+.seg-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.seg-editor-geom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.seg-editor-geom-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.pick-canvas-btn {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.pick-canvas-btn.is-active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.canvas-svg.is-picking {
+  cursor: crosshair;
+}
+
+/* ---------- Geometry Pick HUD (Canvas Top Floating Banner) ---------- */
+.pick-hud {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: min(760px, calc(100% - 28px));
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pick-hud-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pick-hud-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.pick-hud-title {
+  font-size: 12.5px;
+  color: var(--text-strongest);
+  flex: 1;
+  min-width: 180px;
+}
+
+.pick-hud-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.pick-hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.compact-cta {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-radius: 5px;
+}
+
+.pick-hud-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pick-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pick-step-pill.is-active {
+  border-color: var(--accent);
+  background: var(--surface-active);
+  color: var(--text-strongest);
+}
+
+.pick-step-pill.is-filled .pick-step-val {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.pick-hud-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pick-hud-sub {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pick-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pick-cand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.pick-cand-chip:hover,
+.pick-cand-chip.is-hovered {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.pick-cand-chip.is-selected {
+  border-color: var(--ok);
+  background: rgba(34, 197, 94, 0.14);
+  color: var(--text-strongest);
+}
+
+.pick-cand-x {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+/* ---------- Canvas Bottom Floating Segment Editor Bar ---------- */
+.seg-float-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  max-width: calc(100% - 28px);
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--warning);
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seg-float-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seg-float-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strongest);
+  margin-right: auto;
+}
+
+.seg-float-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.seg-float-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.seg-float-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.seg-float-label {
+  color: var(--text-soft);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.seg-float-input {
+  width: 74px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-input);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-float-unit {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.seg-float-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.seg-float-geom {
+  gap: 7px;
+}
+
+.seg-float-targets {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.seg-target-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text-strong);
+  font-size: 11.5px;
+}
+
+.seg-target-rm {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.seg-target-rm:hover {
+  color: var(--danger-text);
+}
+
+.seg-float-error {
+  font-size: 11.5px;
+  color: var(--danger-text);
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+}

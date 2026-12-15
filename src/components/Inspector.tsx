@@ -10,6 +10,14 @@ import {
   getNodeInputs,
   resolveHitOffsetFlags,
 } from '../nodes';
+import {
+  extractEditableSegments,
+  findUnconnectedGeometrySlots,
+  formatGeometryTargetOptionLabel,
+  getCandidateGeometryItems,
+  getDirectTargetIds,
+  summarizeSegmentParams,
+} from '../directTargets';
 import { useAppStore } from '../store';
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -769,8 +777,15 @@ function ItemInspector({ item }: { item: Item }) {
   const results = useAppStore((s) => s.results);
   const items = useAppStore((s) => s.items);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
+  const updateNodeValues = useAppStore((s) => s.updateNodeValues);
+  const updateNodeDirectTargets = useAppStore((s) => s.updateNodeDirectTargets);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
   const selectNode = useAppStore((s) => s.selectNode);
+  const selectedSegmentNodeId = useAppStore((s) => s.selectedSegmentNodeId);
+  const selectSegmentNode = useAppStore((s) => s.selectSegmentNode);
+  const startEditGeometryPick = useAppStore((s) => s.startEditGeometryPick);
+  const startEditRefPick = useAppStore((s) => s.startEditRefPick);
+  const geometryPickSession = useAppStore((s) => s.geometryPickSession);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
 
@@ -791,6 +806,22 @@ function ItemInspector({ item }: { item: Item }) {
     )
     .sort((a, b) => String(a.data.props.label).localeCompare(String(b.data.props.label)));
   const refs = item.graph.nodes.filter((n) => n.data.kind.startsWith('ref.'));
+  const directGeomSlots = findUnconnectedGeometrySlots(
+    item.graph.nodes,
+    item.graph.edges,
+    item.kind,
+  );
+  const candidateGeomItems = getCandidateGeometryItems(items, item.id);
+  const candidateGeomOptions = candidateGeomItems.map((c) => ({
+    id: c.id,
+    label: formatGeometryTargetOptionLabel(c),
+  }));
+  const editableSegments = extractEditableSegments(item, result);
+  const activeSegment =
+    editableSegments.find((s) => s.nodeId === selectedSegmentNodeId) ?? null;
+  const activeSegmentNode = activeSegment
+    ? item.graph.nodes.find((n) => n.id === activeSegment.nodeId)
+    : undefined;
   const currentIndex = items.findIndex((i) => i.id === item.id);
   const earlier = items.slice(0, Math.max(0, currentIndex));
   const guideTargets = items.filter((i) => i.kind === 'guide');
@@ -1024,10 +1055,322 @@ function ItemInspector({ item }: { item: Item }) {
         ) : null}
       </div>
 
+      {editableSegments.length ? (
+        <div className="section">
+          <div className="section-title">
+            钢筋段落 ({editableSegments.length})
+          </div>
+          <div className="seg-list">
+            {editableSegments.map((seg) => {
+              const segNode = item.graph.nodes.find((n) => n.id === seg.nodeId);
+              const isSel = seg.nodeId === selectedSegmentNodeId;
+              const summary = segNode
+                ? summarizeSegmentParams(segNode, seg.editablePorts, items)
+                : '';
+              return (
+                <button
+                  key={seg.nodeId}
+                  type="button"
+                  className={`seg-list-item ${isSel ? 'is-selected' : ''} ${
+                    seg.hasError ? 'is-error' : ''
+                  }`}
+                  onClick={() => selectSegmentNode(isSel ? null : seg.nodeId)}
+                  title={seg.errorMessage ?? '点击选中该段落并在下方修改未连线参数'}
+                >
+                  <span className="seg-list-badge">S{seg.index}</span>
+                  <span className="seg-list-main">
+                    <span className="seg-list-name">{seg.displayLabel}</span>
+                    {summary ? <span className="seg-list-summary">{summary}</span> : null}
+                  </span>
+                  {seg.hasError ? <span className="badge error">!</span> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeSegment && activeSegmentNode ? (
+            <div className="seg-editor-box">
+              <div className="seg-editor-head">
+                <span className="seg-list-badge">S{activeSegment.index}</span>
+                <span className="seg-editor-title">{activeSegment.displayLabel}</span>
+                {isLibrary ? (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={() => selectNode(activeSegment.nodeId)}
+                    title="定位到节点图"
+                  >
+                    ↗
+                  </button>
+                ) : null}
+              </div>
+
+              {activeSegment.editablePorts.map(({ port, kind }) => {
+                if (kind === 'number') {
+                  const val = Number(activeSegmentNode.data.values?.[port.name] ?? port.default ?? 0);
+                  const isAngle = port.name === 'turnAngle' || port.name === 'angle';
+                  return (
+                    <div key={port.name} className="seg-editor-field">
+                      <div className="param-row">
+                        <div className="param-label">
+                          <span>{port.label}</span>
+                        </div>
+                        <div className="param-value">
+                          <input
+                            type="number"
+                            step={isAngle ? 5 : 10}
+                            value={Number.isFinite(val) ? val : 0}
+                            onChange={(e) =>
+                              updateNodeValues(item.id, activeSegment.nodeId, {
+                                [port.name]: Number(e.target.value),
+                              })
+                            }
+                          />
+                          <span>{isAngle ? '°' : 'mm'}</span>
+                        </div>
+                      </div>
+                      {isAngle ? (
+                        <div className="quick-chip-row">
+                          {[-90, -45, 0, 45, 90].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              className={`ghost-button compact-button ${
+                                Math.abs((Number.isFinite(val) ? val : 0) - deg) < 1e-4
+                                  ? 'is-active'
+                                  : ''
+                              }`}
+                              onClick={() =>
+                                updateNodeValues(item.id, activeSegment.nodeId, {
+                                  [port.name]: deg,
+                                })
+                              }
+                            >
+                              {deg}°
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                }
+
+                if (kind === 'boolean') {
+                  const checked = Boolean(
+                    activeSegmentNode.data.values?.[port.name] ?? port.default,
+                  );
+                  return (
+                    <div className="field row" key={port.name}>
+                      <label>{port.label}</label>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          updateNodeValues(item.id, activeSegment.nodeId, {
+                            [port.name]: e.target.checked,
+                          })
+                        }
+                      />
+                    </div>
+                  );
+                }
+
+                if (kind === 'point' || kind === 'vector') {
+                  const raw =
+                    activeSegmentNode.data.values?.[port.name] ??
+                    (port.default as { x: number; y: number } | undefined) ?? { x: 0, y: 0 };
+                  const px = Number(raw?.x ?? 0);
+                  const py = Number(raw?.y ?? 0);
+                  return (
+                    <div className="param-point-row" key={port.name}>
+                      <div className="param-point-head">
+                        <div className="param-label">
+                          <span>{port.label}</span>
+                        </div>
+                      </div>
+                      <div className="param-point-inputs">
+                        <label className="xy-field">
+                          <span>X</span>
+                          <input
+                            type="number"
+                            step={10}
+                            value={Number.isFinite(px) ? px : 0}
+                            onChange={(e) =>
+                              updateNodeValues(item.id, activeSegment.nodeId, {
+                                [port.name]: { x: Number(e.target.value), y: py },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="xy-field">
+                          <span>Y</span>
+                          <input
+                            type="number"
+                            step={10}
+                            value={Number.isFinite(py) ? py : 0}
+                            onChange={(e) =>
+                              updateNodeValues(item.id, activeSegment.nodeId, {
+                                [port.name]: { x: px, y: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (kind === 'geometry') {
+                  const rawIds = getDirectTargetIds(activeSegmentNode, port.name);
+                  const validIds = rawIds.filter((id) =>
+                    candidateGeomItems.some((c) => c.id === id),
+                  );
+                  const isPickingThis =
+                    geometryPickSession?.mode === 'edit' &&
+                    geometryPickSession.itemId === item.id &&
+                    geometryPickSession.nodeId === activeSegment.nodeId &&
+                    geometryPickSession.portName === port.name;
+                  return (
+                    <div className="seg-editor-geom" key={port.name}>
+                      <div className="seg-editor-geom-head">
+                        <span>{port.label}</span>
+                        <button
+                          type="button"
+                          className={`ghost-button compact-button pick-canvas-btn ${
+                            isPickingThis ? 'is-active' : ''
+                          }`}
+                          onClick={() =>
+                            startEditGeometryPick(item.id, activeSegment.nodeId, port.name)
+                          }
+                          title="在图形画布上直接点击外轮廓、钢筋或参考线作为目标"
+                        >
+                          {isPickingThis ? '正在图上选取…' : '图上选取'}
+                        </button>
+                      </div>
+                      {port.variadic ? (
+                        <MultiSelect
+                          options={candidateGeomOptions}
+                          value={validIds}
+                          onChange={(next) =>
+                            updateNodeDirectTargets(item.id, activeSegment.nodeId, port.name, next)
+                          }
+                          placeholder="未选择轮廓/钢筋/参考线"
+                        />
+                      ) : (
+                        <select
+                          className="ref-select"
+                          value={validIds[0] ?? ''}
+                          onChange={(e) =>
+                            updateNodeDirectTargets(
+                              item.id,
+                              activeSegment.nodeId,
+                              port.name,
+                              e.target.value ? [e.target.value] : [],
+                            )
+                          }
+                        >
+                          <option value="">未选择目标几何</option>
+                          {candidateGeomOptions.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  );
+                }
+
+                return null;
+              })}
+            </div>
+          ) : (
+            <div className="muted" style={{ marginTop: 6 }}>
+              在图形中点击钢筋段落端点，或在上方点选段落，即可修改未连线参数或重选目标几何。
+            </div>
+          )}
+        </div>
+      ) : null}
+
       <div className="section">
-        <div className="section-title">引用 {refs.length ? `(${refs.length})` : ''}</div>
-        {refs.length ? (
-          refs.map((node) => {
+        <div className="section-title">
+          引用 {refs.length + directGeomSlots.length ? `(${refs.length + directGeomSlots.length})` : ''}
+        </div>
+        {refs.length || directGeomSlots.length ? (
+          <>
+          {directGeomSlots.map((slot) => {
+            const slotNode = item.graph.nodes.find((n) => n.id === slot.nodeId);
+            if (!slotNode) return null;
+            const rawIds = getDirectTargetIds(slotNode, slot.portName);
+            const validIds = rawIds.filter((id) => candidateGeomItems.some((c) => c.id === id));
+            const isPickingThis =
+              geometryPickSession?.mode === 'edit' &&
+              geometryPickSession.itemId === item.id &&
+              geometryPickSession.nodeId === slot.nodeId &&
+              geometryPickSession.portName === slot.portName;
+            return (
+              <div
+                className={`ref-card ${!validIds.length ? 'is-unbound' : ''}`}
+                key={`direct:${slot.nodeId}:${slot.portName}`}
+              >
+                <div className="ref-card-head">
+                  <span className="ref-card-label">{slot.label}</span>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className={`ghost-button compact-button pick-canvas-btn ${
+                        isPickingThis ? 'is-active' : ''
+                      }`}
+                      onClick={() => startEditGeometryPick(item.id, slot.nodeId, slot.portName)}
+                      title="直接在画布上点击选择轮廓、钢筋或参考线"
+                    >
+                      {isPickingThis ? '选取中…' : '图上选取'}
+                    </button>
+                    {isLibrary ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => selectNode(slot.nodeId)}
+                        title="定位到节点图"
+                      >
+                        ↗
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                {slot.variadic ? (
+                  <MultiSelect
+                    options={candidateGeomOptions}
+                    value={validIds}
+                    onChange={(next) =>
+                      updateNodeDirectTargets(item.id, slot.nodeId, slot.portName, next)
+                    }
+                    placeholder="未选择目标几何"
+                  />
+                ) : (
+                  <select
+                    className="ref-select"
+                    value={validIds[0] ?? ''}
+                    onChange={(e) =>
+                      updateNodeDirectTargets(
+                        item.id,
+                        slot.nodeId,
+                        slot.portName,
+                        e.target.value ? [e.target.value] : [],
+                      )
+                    }
+                  >
+                    <option value="">未选择目标几何</option>
+                    {candidateGeomOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            );
+          })}
+          {refs.map((node) => {
             const customLabel = String(node.data.props.label ?? '').trim();
             const displayLabel = customLabel || getNodeDef(node.data.kind)?.label || node.data.kind;
             if (node.data.kind === 'ref.construction') {
@@ -1053,19 +1396,36 @@ function ItemInspector({ item }: { item: Item }) {
             if (node.data.kind === 'ref.guideLine') {
               const targetId = String(node.data.props.targetItemId ?? '');
               const validTarget = guideTargets.some((t) => t.id === targetId);
+              const isPickingThis =
+                geometryPickSession?.mode === 'edit' &&
+                geometryPickSession.itemId === item.id &&
+                geometryPickSession.nodeId === node.id;
               return (
                 <div className={`ref-card ${!validTarget ? 'is-unbound' : ''}`} key={node.id}>
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    {isLibrary ? (
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                       <button
-                        className="icon-button"
-                        onClick={() => selectNode(node.id)}
-                        title="定位到节点图（可改显示名）"
+                        type="button"
+                        className={`ghost-button compact-button pick-canvas-btn ${
+                          isPickingThis ? 'is-active' : ''
+                        }`}
+                        disabled={!guideTargets.length}
+                        onClick={() => startEditRefPick(item.id, node.id)}
+                        title="直接在画布上点击选择辅助线 / 参考线"
                       >
-                        ↗
+                        {isPickingThis ? '选取中…' : '图上选取'}
                       </button>
-                    ) : null}
+                      {isLibrary ? (
+                        <button
+                          className="icon-button"
+                          onClick={() => selectNode(node.id)}
+                          title="定位到节点图（可改显示名）"
+                        >
+                          ↗
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <select
                     className="ref-select"
@@ -1088,19 +1448,36 @@ function ItemInspector({ item }: { item: Item }) {
             if (node.data.kind === 'ref.rebarGroup') {
               const targetId = String(node.data.props.targetItemId ?? '');
               const validTarget = rebarTargets.some((t) => t.id === targetId);
+              const isPickingThis =
+                geometryPickSession?.mode === 'edit' &&
+                geometryPickSession.itemId === item.id &&
+                geometryPickSession.nodeId === node.id;
               return (
                 <div className={`ref-card ${!validTarget ? 'is-unbound' : ''}`} key={node.id}>
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    {isLibrary ? (
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                       <button
-                        className="icon-button"
-                        onClick={() => selectNode(node.id)}
-                        title="定位到节点图（可改显示名）"
+                        type="button"
+                        className={`ghost-button compact-button pick-canvas-btn ${
+                          isPickingThis ? 'is-active' : ''
+                        }`}
+                        disabled={!rebarTargets.length}
+                        onClick={() => startEditRefPick(item.id, node.id)}
+                        title="直接在画布上点击选择前序钢筋组"
                       >
-                        ↗
+                        {isPickingThis ? '选取中…' : '图上选取'}
                       </button>
-                    ) : null}
+                      {isLibrary ? (
+                        <button
+                          className="icon-button"
+                          onClick={() => selectNode(node.id)}
+                          title="定位到节点图（可改显示名）"
+                        >
+                          ↗
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <select
                     className="ref-select"
@@ -1127,6 +1504,10 @@ function ItemInspector({ item }: { item: Item }) {
               const validIds = ids.filter((id: string) =>
                 rebarTargets.some((t) => t.id === id),
               );
+              const isPickingThis =
+                geometryPickSession?.mode === 'edit' &&
+                geometryPickSession.itemId === item.id &&
+                geometryPickSession.nodeId === node.id;
               return (
                 <div
                   className={`ref-card ${!validIds.length ? 'is-unbound' : ''}`}
@@ -1134,15 +1515,28 @@ function ItemInspector({ item }: { item: Item }) {
                 >
                   <div className="ref-card-head">
                     <span className="ref-card-label">{displayLabel}</span>
-                    {isLibrary ? (
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                       <button
-                        className="icon-button"
-                        onClick={() => selectNode(node.id)}
-                        title="定位到节点图（可多选前序钢筋组）"
+                        type="button"
+                        className={`ghost-button compact-button pick-canvas-btn ${
+                          isPickingThis ? 'is-active' : ''
+                        }`}
+                        disabled={!rebarTargets.length}
+                        onClick={() => startEditRefPick(item.id, node.id)}
+                        title="直接在画布上点击多选前序钢筋组"
                       >
-                        ↗
+                        {isPickingThis ? '选取中…' : '图上选取'}
                       </button>
-                    ) : null}
+                      {isLibrary ? (
+                        <button
+                          className="icon-button"
+                          onClick={() => selectNode(node.id)}
+                          title="定位到节点图（可多选前序钢筋组）"
+                        >
+                          ↗
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <MultiSelect
                     options={rebarTargets.map((t) => ({ id: t.id, label: t.name }))}
@@ -1289,7 +1683,8 @@ function ItemInspector({ item }: { item: Item }) {
             }
 
             return null;
-          })
+          })}
+          </>
         ) : (
           <div className="muted">该对象没有引用其他对象。</div>
         )}
@@ -1323,6 +1718,8 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
   const results = useAppStore((s) => s.results);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
   const updateNodeValues = useAppStore((s) => s.updateNodeValues);
+  const updateNodeDirectTargets = useAppStore((s) => s.updateNodeDirectTargets);
+  const startEditRefPick = useAppStore((s) => s.startEditRefPick);
   const deleteNode = useAppStore((s) => s.deleteNode);
   const selectNode = useAppStore((s) => s.selectNode);
 
@@ -1340,6 +1737,11 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
     (i) => exposedParamNodesFor(i.graph.nodes, 'point').length > 0,
   );
   const rebarTargets = earlier.filter((i) => i.kind === 'rebar');
+  const candidateGeomItems = getCandidateGeometryItems(items, item.id);
+  const candidateGeomOptions = candidateGeomItems.map((c) => ({
+    id: c.id,
+    label: formatGeometryTargetOptionLabel(c),
+  }));
   const targetItem = items.find((i) => i.id === node.data.props.targetItemId);
   const targetParams = targetItem
     ? exposedParamNodesFor(targetItem.graph.nodes, 'number')
@@ -1621,7 +2023,18 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
             />
           </div>
           <div className="field">
-            <label>目标辅助线</label>
+            <div className="seg-editor-geom-head">
+              <label>目标辅助线</label>
+              <button
+                type="button"
+                className="ghost-button compact-button pick-canvas-btn"
+                disabled={!guideTargets.length}
+                onClick={() => startEditRefPick(item.id, node.id)}
+                title="切换到画布点击辅助线，选完自动返回节点图"
+              >
+                图上选取
+              </button>
+            </div>
             <select
               value={String(node.data.props.targetItemId ?? '')}
               onChange={(e) => updateNodeProps(item.id, node.id, { targetItemId: e.target.value })}
@@ -1652,7 +2065,18 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
             />
           </div>
           <div className="field">
-            <label>前序钢筋组</label>
+            <div className="seg-editor-geom-head">
+              <label>前序钢筋组</label>
+              <button
+                type="button"
+                className="ghost-button compact-button pick-canvas-btn"
+                disabled={!rebarTargets.length}
+                onClick={() => startEditRefPick(item.id, node.id)}
+                title="切换到画布点击目标钢筋，选完自动返回节点图"
+              >
+                图上选取
+              </button>
+            </div>
             <select
               value={String(node.data.props.targetItemId ?? '')}
               onChange={(e) => updateNodeProps(item.id, node.id, { targetItemId: e.target.value })}
@@ -1665,7 +2089,7 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
               ))}
             </select>
           </div>
-          <div className="muted">自定义显示名后，保存为模板复用时在属性栏即可一键下拉重新绑定。</div>
+          <div className="muted">自定义显示名后，保存为模板复用时可在图上直接点选或下拉重新绑定。</div>
         </div>
       ) : null}
 
@@ -1681,7 +2105,18 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
             />
           </div>
           <div className="field">
-            <label>前序钢筋组（可多选）</label>
+            <div className="seg-editor-geom-head">
+              <label>前序钢筋组（可多选）</label>
+              <button
+                type="button"
+                className="ghost-button compact-button pick-canvas-btn"
+                disabled={!rebarTargets.length}
+                onClick={() => startEditRefPick(item.id, node.id)}
+                title="切换到画布点击多选目标钢筋，选完自动返回节点图"
+              >
+                图上选取
+              </button>
+            </div>
             <MultiSelect
               options={rebarTargets.map((i) => ({ id: i.id, label: i.name }))}
               value={
@@ -2394,6 +2829,50 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
                       })
                     }
                   />
+                ) : port.type === 'geometry' ? (
+                  (() => {
+                    const rawIds = getDirectTargetIds(node, port.name);
+                    const validIds = rawIds.filter((id) =>
+                      candidateGeomItems.some((c) => c.id === id),
+                    );
+                    return (
+                      <div>
+                        {port.variadic ? (
+                          <MultiSelect
+                            options={candidateGeomOptions}
+                            value={validIds}
+                            onChange={(ids) =>
+                              updateNodeDirectTargets(item.id, node.id, port.name, ids)
+                            }
+                            placeholder="直接选轮廓/钢筋/参考线"
+                          />
+                        ) : (
+                          <select
+                            className="ref-select"
+                            value={validIds[0] ?? ''}
+                            onChange={(e) =>
+                              updateNodeDirectTargets(
+                                item.id,
+                                node.id,
+                                port.name,
+                                e.target.value ? [e.target.value] : [],
+                              )
+                            }
+                          >
+                            <option value="">直接选轮廓/钢筋/参考线</option>
+                            {candidateGeomOptions.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
+                          可不连引用节点直接选目标；布筋导入时将在图上先选定目标几何。
+                        </div>
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="connected">未连接</div>
                 )}

@@ -14,6 +14,7 @@ import {
   type Severity,
 } from './model';
 import { getNodeDef, getNodeInputs } from './nodes';
+import { resolveDirectGeometryInputs } from './directTargets';
 import {
   arcCount,
   bboxOfLoop,
@@ -69,6 +70,7 @@ function resolveInputs(
   nodes: GraphNode[],
   edges: GraphEdge[],
   outputs: Record<string, Record<string, any>>,
+  ctx: EvalContext,
 ): Record<string, any> {
   const def = getNodeDef(node.data.kind);
   if (!def) throw new Error(`未知节点类型：${node.data.kind}`);
@@ -91,6 +93,10 @@ function resolveInputs(
         if (v === undefined) throw new NodeError('UPSTREAM', `输入“${port.label}”的上游节点无输出`);
         inputs[port.name] = v;
       }
+      continue;
+    }
+    if (port.type === 'geometry') {
+      inputs[port.name] = resolveDirectGeometryInputs(node, port, ctx);
       continue;
     }
     let value = node.data.values?.[port.name];
@@ -146,7 +152,7 @@ function evaluateGraph(
       const def = getNodeDef(node.data.kind);
       if (!def) continue;
       try {
-        const inputs = resolveInputs(node, nodes, edges, baseOutputs);
+        const inputs = resolveInputs(node, nodes, edges, baseOutputs, silentCtx);
         baseOutputs[node.id] = def.evaluate(inputs, node, silentCtx);
       } catch {
         // 未连接节点的求值失败静默跳过，避免干扰正式校验
@@ -195,7 +201,7 @@ function evaluateGraph(
       continue;
     }
     try {
-      const inputs = resolveInputs(node, nodes, edges, outputsByNode);
+      const inputs = resolveInputs(node, nodes, edges, outputsByNode, ctx);
       outputsByNode[node.id] = def.evaluate(inputs, node, ctx);
     } catch (e) {
       const code = e instanceof NodeError ? e.code : 'NODE';

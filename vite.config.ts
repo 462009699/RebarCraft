@@ -52,8 +52,12 @@ function getGroups(): string[] {
 
 function extractMetaFields(graph: any) {
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   const exposedParams: Array<Record<string, unknown>> = [];
   const refSummary: Array<{ kind: string; label: string }> = [];
+
+  const hasIncoming = (nodeId: string, handle: string) =>
+    edges.some((e: any) => e?.target === nodeId && e?.targetHandle === handle);
 
   for (const n of nodes) {
     const kind = String(n?.data?.kind ?? '');
@@ -88,6 +92,32 @@ function extractMetaFields(graph: any) {
         else label = kind;
       }
       refSummary.push({ kind, label });
+    } else {
+      const directGeomPorts: Array<{ port: string; title: string }> = [];
+      if (kind === 'seg.straight' && props.mode === 'hit') {
+        directGeomPorts.push({ port: 'geometry', title: '直线段（撞停）' });
+      } else if (kind === 'seg.tangentBend') {
+        directGeomPorts.push({ port: 'geometry', title: '贴靠弯弧段' });
+      } else if (kind === 'geom.rayFirstHit') {
+        directGeomPorts.push({ port: 'geometry', title: '沿向量投影' });
+      } else if (kind === 'geom.clearanceTarget') {
+        directGeomPorts.push({ port: 'geometry', title: '净距目标' });
+      } else if (kind === 'geom.intersect') {
+        directGeomPorts.push({ port: 'a', title: '求交 · 几何 A' });
+        directGeomPorts.push({ port: 'b', title: '求交 · 几何 B' });
+      }
+      for (const gp of directGeomPorts) {
+        if (!hasIncoming(String(n.id ?? ''), gp.port)) {
+          const hintArr = Array.isArray(props?.directTargetLabels?.[gp.port])
+            ? props.directTargetLabels[gp.port].map((s: unknown) => String(s).trim()).filter(Boolean)
+            : [];
+          const hint = hintArr.length ? `（${hintArr.join('、')}）` : '';
+          refSummary.push({
+            kind: 'direct.geometry',
+            label: `图选目标：${gp.title}${hint}`,
+          });
+        }
+      }
     }
   }
 

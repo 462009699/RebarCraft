@@ -1,6 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Handle, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { resolveItemDiameter } from '../engine';
+import {
+  formatGeometryTargetShortTag,
+  getCandidateGeometryItems,
+  getDirectTargetIds,
+} from '../directTargets';
 import {
   POINT_PICK_OPTIONS,
   exposedParamNodesFor,
@@ -9,14 +14,132 @@ import {
   getNodeInputs,
   resolveHitOffsetFlags,
 } from '../nodes';
-import type { GraphNode, PortDef } from '../model';
+import type { GraphNode, Item, PortDef } from '../model';
 import { useAppStore } from '../store';
+
+function NodeDirectGeometryPicker({
+  candidates,
+  selectedIds,
+  variadic,
+  onChange,
+}: {
+  candidates: Item[];
+  selectedIds: string[];
+  variadic: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const validSelected = candidates.filter((c) => selectedIds.includes(c.id));
+  const label =
+    validSelected.length === 0
+      ? '选轮廓/筋/线'
+      : validSelected.length === 1
+        ? validSelected[0].name
+        : `${validSelected[0].name} +${validSelected.length - 1}`;
+
+  return (
+    <div
+      className="nodrag nowheel node-direct-picker"
+      ref={wrapRef}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        className={`nodrag node-direct-trigger ${validSelected.length ? 'is-bound' : 'is-empty'}`}
+        title={
+          validSelected.length
+            ? `已直接选择：${validSelected.map((c) => c.name).join('、')}（无需连节点）`
+            : '无需连线，可直接选择轮廓、钢筋或参考线'
+        }
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+      >
+        <span className="node-direct-text">{label}</span>
+        <span className="node-direct-caret">▾</span>
+      </button>
+      {open ? (
+        <div
+          className="nodrag nowheel node-direct-popover"
+          onWheel={(e) => e.stopPropagation()}
+        >
+          {candidates.length ? (
+            candidates.map((cand) => {
+              const checked = selectedIds.includes(cand.id);
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  className={`nodrag node-direct-option ${checked ? 'is-selected' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (variadic) {
+                      const next = checked
+                        ? selectedIds.filter((id) => id !== cand.id)
+                        : [...selectedIds, cand.id];
+                      onChange(next);
+                    } else {
+                      onChange(checked ? [] : [cand.id]);
+                      setOpen(false);
+                    }
+                  }}
+                >
+                  <span className={`node-direct-tag kind-${cand.kind}`}>
+                    {formatGeometryTargetShortTag(cand)}
+                  </span>
+                  <span className="node-direct-name">{cand.name}</span>
+                  {checked ? <span className="node-direct-check">✓</span> : null}
+                </button>
+              );
+            })
+          ) : (
+            <div className="node-direct-empty">暂无可选对象</div>
+          )}
+          {validSelected.length ? (
+            <button
+              type="button"
+              className="nodrag node-direct-clear"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange([]);
+              }}
+            >
+              清空选择
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
   const def = getNodeDef(data.kind);
   const updateNodeInternals = useUpdateNodeInternals();
   const updateNodeValues = useAppStore((s) => s.updateNodeValues);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
+  const updateNodeDirectTargets = useAppStore((s) => s.updateNodeDirectTargets);
   const items = useAppStore((s) => s.items);
   const result = useAppStore((s) => s.results[data.itemId]);
   const edges = useStore((s) => s.edges);
@@ -65,9 +188,29 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
     .map((id: string) => items.find((i) => i.id === id)?.name)
     .filter((name: string | undefined): name is string => Boolean(name));
 
+  const candidateGeometryItems = getCandidateGeometryItems(items, data.itemId);
+
   const renderInline = (port: PortDef) => {
+    const portIncoming = incoming.filter((e) => e.targetHandle === port.name);
+    if (port.type === 'geometry') {
+      if (portIncoming.length) {
+        return (
+          <span className="node-hint">
+            {port.variadic ? `已连 ${portIncoming.length}` : '已连接'}
+          </span>
+        );
+      }
+      return (
+        <NodeDirectGeometryPicker
+          candidates={candidateGeometryItems}
+          selectedIds={getDirectTargetIds(nodeProxy, port.name)}
+          variadic={Boolean(port.variadic)}
+          onChange={(ids) => updateNodeDirectTargets(data.itemId, id, port.name, ids)}
+        />
+      );
+    }
     if (port.variadic) {
-      const n = incoming.filter((e) => e.targetHandle === port.name).length;
+      const n = portIncoming.length;
       return <span className="node-hint">{n ? `已连 ${n}` : '可多连'}</span>;
     }
     if (connectedHandles.has(port.name)) {

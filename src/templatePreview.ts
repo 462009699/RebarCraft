@@ -8,7 +8,14 @@ import type {
   ItemResult,
   Vec2,
 } from './model';
-import { exposedParamNodesFor } from './nodes';
+import { exposedParamNodesFor, getNodeDef, getNodeInputs } from './nodes';
+import {
+  findUnconnectedGeometrySlots,
+  getDirectTargetIds,
+  getDirectTargetLabels,
+  isPortConnected,
+  type ImportPickSlotKind,
+} from './directTargets';
 import {
   fetchTemplate,
   type TemplateMeta,
@@ -149,7 +156,10 @@ export function extractExposedParams(nodes: GraphNode[]): TemplateParamSummary[]
   return out;
 }
 
-export function extractRefSummary(nodes: GraphNode[]): TemplateRefSummary[] {
+export function extractRefSummary(
+  nodes: GraphNode[],
+  edges: GraphEdge[] = [],
+): TemplateRefSummary[] {
   const out: TemplateRefSummary[] = [];
   for (const n of nodes) {
     const kind = String(n.data?.kind ?? '');
@@ -166,6 +176,12 @@ export function extractRefSummary(nodes: GraphNode[]): TemplateRefSummary[] {
       else label = kind;
     }
     out.push({ kind, label });
+  }
+  for (const slot of findUnconnectedGeometrySlots(nodes, edges, 'rebar')) {
+    out.push({
+      kind: 'direct.geometry',
+      label: slot.hint ? `图选目标：${slot.nodeLabel}（${slot.hint}）` : `图选目标：${slot.nodeLabel}`,
+    });
   }
   return out;
 }
@@ -204,7 +220,10 @@ export function autoBindGraphRefs(
   graph: { nodes: GraphNode[]; edges: GraphEdge[] },
   availableItems: Item[],
   targetItemIdForNodes?: string,
+  options?: { autoBindDirectTargets?: boolean },
 ): { graph: { nodes: GraphNode[]; edges: GraphEdge[] }; unboundCount: number } {
+  const autoBindDirectTargets = options?.autoBindDirectTargets ?? true;
+  const constructionItem = availableItems.find((i) => i.kind === 'construction');
   const rebarItems = availableItems.filter((i) => i.kind === 'rebar');
   const guideItems = availableItems.filter((i) => i.kind === 'guide');
   const firstRebar = rebarItems[0];
@@ -216,6 +235,7 @@ export function autoBindGraphRefs(
   const rebarGroupRefCount = graph.nodes.filter((n) => n.data?.kind === 'ref.rebarGroup').length;
   let seqIndex = 0;
   let guideSeqIndex = 0;
+  let directSeqIndex = 0;
   let unboundCount = 0;
 
   const nodes = graph.nodes.map((n) => {
@@ -305,6 +325,62 @@ export function autoBindGraphRefs(
             unboundCount++;
           }
         }
+      }
+    }
+
+    // 处理未连线的直接目标几何端口（仅在 autoBindDirectTargets 开启时做智能回绑，用于大样库加载与缩略图预览）
+    const def = getNodeDef(kind);
+    if (autoBindDirectTargets && def) {
+      const ports = getNodeInputs(def, n);
+      const geomPorts = ports.filter(
+        (p) => p.type === 'geometry' && !isPortConnected(graph.edges, n.id, p.name),
+      );
+      if (geomPorts.length) {
+        const nextDirectTargets: Record<string, string[]> = {
+          ...(props.directTargets && typeof props.directTargets === 'object'
+            ? (props.directTargets as Record<string, string[]>)
+            : {}),
+        };
+        for (const gp of geomPorts) {
+          const rawIds = getDirectTargetIds(n, gp.name);
+          const validIds = rawIds.filter((id) =>
+            availableItems.some(
+              (item) => item.id === id || (id === 'construction' && item.kind === 'construction'),
+            ),
+          );
+          if (validIds.length) {
+            nextDirectTargets[gp.name] = validIds.map((id) =>
+              id === 'construction' && constructionItem ? constructionItem.id : id,
+            );
+            continue;
+          }
+          const hints = getDirectTargetLabels(n, gp.name);
+          const hintText = hints.join(' ');
+          let chosen: Item | undefined;
+          if (/轮廓|构造/.test(hintText) || rawIds.includes('construction')) {
+            chosen = constructionItem;
+          } else if (/辅助线|参考线/.test(hintText) && guideItems.length) {
+            chosen =
+              guideItems.find((g) => hints.some((h) => g.name.includes(h) || h.includes(g.name))) ??
+              guideItems[0];
+          } else if (/顶|上/.test(hintText)) {
+            chosen = topCandidate ?? constructionItem;
+          } else if (/底|下/.test(hintText)) {
+            chosen = bottomCandidate ?? constructionItem;
+          } else if (rebarItems.length) {
+            chosen = rebarItems[directSeqIndex % rebarItems.length];
+            directSeqIndex++;
+          } else {
+            chosen = constructionItem ?? guideItems[0];
+          }
+          if (chosen) {
+            nextDirectTargets[gp.name] = [chosen.id];
+          } else {
+            nextDirectTargets[gp.name] = [];
+            unboundCount++;
+          }
+        }
+        props.directTargets = nextDirectTargets;
       }
     }
 
@@ -445,6 +521,68 @@ export function evaluateSyntheticPreview(graph: {
   if (second?.rebars?.length) return second;
 
   return null;
+}
+
+export function evaluateImportPreview(
+  template: { graph: { nodes: GraphNode[]; edges: GraphEdge[] }; diameter?: number },
+  slotBindings: Array<{
+    slotKind: ImportPickSlotKind;
+    nodeId: string;
+    portName: string;
+    selectedIds: string[];
+  }>,
+  existingItems: Item[],
+  overrideConstruction?: { outer: { curves: Curve[]; cover?: number }; cover?: number },
+): Array<{ curves: Curve[]; closed: boolean; diameter: number }> {
+  try {
+    if (slotBindings.some((s) => !s.selectedIds.length)) return [];
+    const previewId = '__import_preview__';
+    const bound = autoBindGraphRefs(template.graph, existingItems, previewId, {
+      autoBindDirectTargets: false,
+    });
+    const nodes = bound.graph.nodes.map((n) => {
+      const matching = slotBindings.filter((s) => s.nodeId === n.id);
+      if (!matching.length) return n;
+      const nextProps: Record<string, any> = { ...(n.data.props ?? {}) };
+      for (const s of matching) {
+        if (s.slotKind === 'directGeometry') {
+          const prevDirect =
+            nextProps.directTargets && typeof nextProps.directTargets === 'object'
+              ? (nextProps.directTargets as Record<string, string[]>)
+              : {};
+          nextProps.directTargets = { ...prevDirect, [s.portName]: s.selectedIds };
+        } else if (s.slotKind === 'refRebarGroup' || s.slotKind === 'refGuideLine') {
+          nextProps.targetItemId = s.selectedIds[0] ?? '';
+        } else if (s.slotKind === 'refRebarGroups') {
+          nextProps.targetItemIds = s.selectedIds;
+        }
+      }
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          props: nextProps,
+        },
+      };
+    });
+    const previewItem: Item = {
+      id: previewId,
+      kind: 'rebar',
+      name: '预览',
+      diameter: Number(template.diameter) > 0 ? Number(template.diameter) : undefined,
+      visible: true,
+      graph: { nodes, edges: bound.graph.edges },
+    };
+    const results = evaluateAll([...existingItems, previewItem], overrideConstruction);
+    const rebars = results[previewId]?.rebars ?? [];
+    return rebars.map((r) => ({
+      curves: r.chain.curves,
+      closed: Boolean(r.chain.closed),
+      diameter: r.diameter,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 const previewCache = new Map<string, TemplatePreview | null>();

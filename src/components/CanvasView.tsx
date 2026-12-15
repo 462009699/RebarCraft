@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Rebar, Vec2 } from '../model';
 import { bboxOfLoop, bboxOfPoints, bboxOfRebars } from '../geometry';
+import {
+  extractEditableSegments,
+  formatGeometryTargetShortTag,
+  getCandidateGeometryItems,
+  getDirectTargetIds,
+  summarizeSegmentParams,
+  type EditableSegmentInfo,
+} from '../directTargets';
+import { evaluateImportPreview } from '../templatePreview';
 import { chainToScreenPath, loopToScreenPath, toScreen, toWorld, type View } from '../path';
 import { useAppStore, type CanvasTool } from '../store';
 
@@ -30,8 +39,21 @@ export function CanvasView() {
   const items = useAppStore((s) => s.items);
   const results = useAppStore((s) => s.results);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
+  const selectedSegmentNodeId = useAppStore((s) => s.selectedSegmentNodeId);
+  const geometryPickSession = useAppStore((s) => s.geometryPickSession);
   const selectItem = useAppStore((s) => s.selectItem);
+  const selectSegmentNode = useAppStore((s) => s.selectSegmentNode);
   const updateNodeProps = useAppStore((s) => s.updateNodeProps);
+  const updateNodeValues = useAppStore((s) => s.updateNodeValues);
+  const updateNodeDirectTargets = useAppStore((s) => s.updateNodeDirectTargets);
+  const startEditGeometryPick = useAppStore((s) => s.startEditGeometryPick);
+  const pickGeometryTargetOnCanvas = useAppStore((s) => s.pickGeometryTargetOnCanvas);
+  const selectAllGeometryPickTargets = useAppStore((s) => s.selectAllGeometryPickTargets);
+  const setGeometryPickSlotIndex = useAppStore((s) => s.setGeometryPickSlotIndex);
+  const setGeometryPickMultiSelect = useAppStore((s) => s.setGeometryPickMultiSelect);
+  const removeGeometryPickTarget = useAppStore((s) => s.removeGeometryPickTarget);
+  const confirmGeometryPickStep = useAppStore((s) => s.confirmGeometryPickStep);
+  const cancelGeometryPick = useAppStore((s) => s.cancelGeometryPick);
   const canvasTool = useAppStore((s) => s.canvasTool);
   const setCanvasTool = useAppStore((s) => s.setCanvasTool);
   const updateSimpleContourVertices = useAppStore((s) => s.updateSimpleContourVertices);
@@ -80,6 +102,8 @@ export function CanvasView() {
   const [view, setView] = useState<View>({ scale: 0.6, tx: 120, ty: 560 });
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [hoveredVertexIdx, setHoveredVertexIdx] = useState<number | null>(null);
+  const [hoveredSegmentId, setHoveredSegmentId] = useState<string | null>(null);
+  const [hoveredPickId, setHoveredPickId] = useState<string | null>(null);
   const [drawPreview, setDrawPreview] = useState<{
     tool: Exclude<CanvasTool, 'select'>;
     start: Vec2;
@@ -138,6 +162,38 @@ export function CanvasView() {
     start: Vec2;
     end: Vec2;
   } | null>(null);
+
+  useEffect(() => {
+    if (!geometryPickSession) {
+      setHoveredPickId(null);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelGeometryPick();
+      } else if (e.key === 'Enter' && !isInput) {
+        e.preventDefault();
+        confirmGeometryPickStep();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [geometryPickSession, cancelGeometryPick, confirmGeometryPickStep]);
+
+  useEffect(() => {
+    if (!selectedSegmentNodeId || geometryPickSession || canvasTool !== 'select') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        selectSegmentNode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedSegmentNodeId, geometryPickSession, canvasTool, selectSegmentNode]);
 
   useEffect(() => {
     if (canvasTool === 'select') return;
@@ -602,13 +658,157 @@ export function CanvasView() {
     Boolean(appMode === 'capbeam' && capBeamEditing);
 
   const selectedItem = items.find((i) => i.id === selectedItemId);
+
+  const isPickMode = Boolean(geometryPickSession);
+
+  const activePickAllowedKinds = useMemo(() => {
+    if (!geometryPickSession) return [];
+    if (geometryPickSession.mode === 'edit') return geometryPickSession.allowedKinds;
+    return geometryPickSession.slots[geometryPickSession.activeSlotIndex]?.allowedKinds ?? [];
+  }, [geometryPickSession]);
+
+  const pickCandidates = useMemo(() => {
+    if (!geometryPickSession) return [];
+    return getCandidateGeometryItems(
+      items,
+      geometryPickSession.mode === 'edit' ? geometryPickSession.itemId : undefined,
+      activePickAllowedKinds,
+    );
+  }, [geometryPickSession, items, activePickAllowedKinds]);
+
+  const pickCandidateIdSet = useMemo(
+    () => new Set(pickCandidates.map((c) => c.id)),
+    [pickCandidates],
+  );
+
+  const activePickSelectedIds = useMemo(() => {
+    if (!geometryPickSession) return new Set<string>();
+    if (geometryPickSession.mode === 'edit') {
+      return new Set(geometryPickSession.selectedIds);
+    }
+    const activeSlot = geometryPickSession.slots[geometryPickSession.activeSlotIndex];
+    return new Set(activeSlot?.selectedIds ?? []);
+  }, [geometryPickSession]);
+
+  const importPreviewRebars = useMemo(() => {
+    if (!geometryPickSession || geometryPickSession.mode !== 'import') return [];
+    const activeSlot = geometryPickSession.slots[geometryPickSession.activeSlotIndex];
+    if (!activeSlot) return [];
+    const previewSlots = geometryPickSession.slots.map((slot, idx) => {
+      if (idx !== geometryPickSession.activeSlotIndex) {
+        return {
+          slotKind: slot.slotKind,
+          nodeId: slot.nodeId,
+          portName: slot.portName,
+          selectedIds: slot.selectedIds,
+        };
+      }
+      if (hoveredPickId && pickCandidateIdSet.has(hoveredPickId)) {
+        const ids =
+          geometryPickSession.multiSelect && slot.variadic
+            ? Array.from(new Set([...slot.selectedIds, hoveredPickId]))
+            : [hoveredPickId];
+        return {
+          slotKind: slot.slotKind,
+          nodeId: slot.nodeId,
+          portName: slot.portName,
+          selectedIds: ids,
+        };
+      }
+      return {
+        slotKind: slot.slotKind,
+        nodeId: slot.nodeId,
+        portName: slot.portName,
+        selectedIds: slot.selectedIds,
+      };
+    });
+    if (previewSlots.some((s) => !s.selectedIds.length)) return [];
+    return evaluateImportPreview(
+      geometryPickSession.template,
+      previewSlots,
+      items,
+      construction,
+    );
+  }, [geometryPickSession, hoveredPickId, pickCandidateIdSet, items, construction]);
+
+  const editableSegments = useMemo<EditableSegmentInfo[]>(() => {
+    if (isPickMode || canvasTool !== 'select') return [];
+    if (!selectedItem || !selectedItem.visible || selectedItem.kind !== 'rebar' || selectedItem.simpleRebar) {
+      return [];
+    }
+    return extractEditableSegments(selectedItem, results[selectedItem.id]);
+  }, [isPickMode, canvasTool, selectedItem, results]);
+
+  const activeSegment = useMemo(
+    () => editableSegments.find((s) => s.nodeId === selectedSegmentNodeId) ?? null,
+    [editableSegments, selectedSegmentNodeId],
+  );
+
+  const activeSegmentNode = useMemo(() => {
+    if (!selectedItem || !activeSegment) return undefined;
+    return selectedItem.graph.nodes.find((n) => n.id === activeSegment.nodeId);
+  }, [selectedItem, activeSegment]);
+
+  // 合并屏幕位置重合的段落端点，避免多个端点重叠难以点选
+  const segmentEndpointClusters = useMemo(() => {
+    const clusters: Array<{
+      key: string;
+      point: Vec2;
+      screen: Vec2;
+      segments: EditableSegmentInfo[];
+    }> = [];
+    for (const seg of editableSegments) {
+      if (!seg.endPoint) continue;
+      const sp = toScreen(seg.endPoint, view);
+      const found = clusters.find(
+        (c) => Math.hypot(c.screen.x - sp.x, c.screen.y - sp.y) < 10,
+      );
+      if (found) {
+        found.segments.push(seg);
+      } else {
+        clusters.push({
+          key: seg.nodeId,
+          point: seg.endPoint,
+          screen: sp,
+          segments: [seg],
+        });
+      }
+    }
+    return clusters;
+  }, [editableSegments, view]);
+
+  const activeSegmentTargetIds = useMemo(() => {
+    if (!activeSegment || !activeSegmentNode) return new Set<string>();
+    const ids = new Set<string>();
+    for (const ep of activeSegment.editablePorts) {
+      if (ep.kind === 'geometry') {
+        for (const id of getDirectTargetIds(activeSegmentNode, ep.port.name)) {
+          ids.add(id);
+        }
+      }
+    }
+    return ids;
+  }, [activeSegment, activeSegmentNode]);
+
   const selectedAxisGuideMode =
     selectedItem?.kind === 'guide' && selectedItem.guideLine
       ? selectedItem.guideLine.mode ?? 'segment'
       : null;
 
-  const hintText =
-    canvasTool === 'drawContour'
+  const pickTargetKindLabel = useMemo(() => {
+    if (!activePickAllowedKinds.length) return '目标几何';
+    const names: string[] = [];
+    if (activePickAllowedKinds.includes('construction')) names.push('轮廓');
+    if (activePickAllowedKinds.includes('rebar')) names.push('钢筋');
+    if (activePickAllowedKinds.includes('guide')) names.push('参考线');
+    return names.join(' / ');
+  }, [activePickAllowedKinds]);
+
+  const hintText = isPickMode
+    ? `请在图上点击${pickTargetKindLabel}（${
+        geometryPickSession?.multiSelect ? '多选模式：点击增减，选好后按 Enter 或点完成' : '按住 Shift 可多选'
+      } · Esc 取消）`
+    : canvasTool === 'drawContour'
       ? '在画布上按住左键拖拽出矩形外轮廓（Esc 取消）'
       : canvasTool === 'drawGuide'
         ? '在画布上按住左键拖拽绘制直线辅助线（Shift 50mm / Alt 1mm，Esc 取消）'
@@ -622,7 +822,9 @@ export function CanvasView() {
                 ? '滚轮缩放 · 拖拽辅助线两端点 P1/P2 调整位置（Shift 50mm / Alt 1mm）'
                 : editableShape
                   ? '滚轮缩放 · 拖拽顶点调整形状 · 点边中点 + 增加顶点 · 右键顶点删除（Shift 50mm / Alt 1mm）'
-                  : '滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）';
+                  : editableSegments.length
+                    ? '滚轮缩放 · 点击菱形端点或段落修改未连线参数/重选目标几何 · 拖拽控制点调参'
+                    : '滚轮缩放 · 空白拖拽平移 · 拖拽控制点调参（Shift 10mm 步进）';
 
   return (
     <div className="canvas-wrap" ref={wrapRef}>
@@ -693,9 +895,163 @@ export function CanvasView() {
         </div>
       ) : null}
 
+      {geometryPickSession ? (
+        <div
+          className="pick-hud"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="pick-hud-top">
+            <span className="pick-hud-badge">
+              {geometryPickSession.mode === 'import'
+                ? `导入选目标 ${geometryPickSession.activeSlotIndex + 1}/${geometryPickSession.slots.length}`
+                : '图上选取目标几何'}
+            </span>
+            <span className="pick-hud-title">
+              {geometryPickSession.mode === 'import' ? (
+                <>
+                  <strong>{geometryPickSession.uniqueName}</strong> ·{' '}
+                  {geometryPickSession.slots[geometryPickSession.activeSlotIndex]?.label}
+                  {geometryPickSession.slots[geometryPickSession.activeSlotIndex]?.hint ? (
+                    <span className="pick-hud-hint">
+                      （大样参考：{geometryPickSession.slots[geometryPickSession.activeSlotIndex]?.hint}）
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                geometryPickSession.label
+              )}
+            </span>
+            <div className="pick-hud-actions">
+              {(geometryPickSession.mode === 'edit'
+                ? geometryPickSession.variadic
+                : geometryPickSession.slots[geometryPickSession.activeSlotIndex]?.variadic) ? (
+                <>
+                  <button
+                    type="button"
+                    className={`ghost-button compact-button ${
+                      geometryPickSession.multiSelect ? 'is-active' : ''
+                    }`}
+                    onClick={() => setGeometryPickMultiSelect(!geometryPickSession.multiSelect)}
+                    title="开启后可连续点选多个目标（也可按住 Shift 多选）"
+                  >
+                    {geometryPickSession.multiSelect ? '多选中 ✓' : '多选'}
+                  </button>
+                  {geometryPickSession.multiSelect && pickCandidates.length > 1 ? (
+                    <button
+                      type="button"
+                      className="ghost-button compact-button"
+                      onClick={selectAllGeometryPickTargets}
+                      title="一键选中全部可选目标"
+                    >
+                      全选
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              {(geometryPickSession.multiSelect ||
+                (geometryPickSession.mode === 'import' &&
+                  (geometryPickSession.slots[geometryPickSession.activeSlotIndex]?.selectedIds.length ?? 0) > 0) ||
+                (geometryPickSession.mode === 'edit' && geometryPickSession.selectedIds.length > 0)) ? (
+                <button
+                  type="button"
+                  className="primary-cta-btn compact-cta"
+                  onClick={confirmGeometryPickStep}
+                >
+                  {geometryPickSession.mode === 'import'
+                    ? geometryPickSession.slots.every(
+                        (s, idx) =>
+                          idx === geometryPickSession.activeSlotIndex
+                            ? s.selectedIds.length > 0
+                            : s.selectedIds.length > 0,
+                      )
+                      ? '完成导入'
+                      : '下一步'
+                    : '完成'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ghost-button compact-button"
+                onClick={cancelGeometryPick}
+              >
+                取消 (Esc)
+              </button>
+            </div>
+          </div>
+
+          {geometryPickSession.mode === 'import' && geometryPickSession.slots.length > 1 ? (
+            <div className="pick-hud-steps">
+              {geometryPickSession.slots.map((slot, idx) => {
+                const isActive = idx === geometryPickSession.activeSlotIndex;
+                const filled = slot.selectedIds.length > 0;
+                const names = slot.selectedIds
+                  .map((id) => items.find((i) => i.id === id)?.name)
+                  .filter(Boolean)
+                  .join('、');
+                return (
+                  <button
+                    key={`${slot.nodeId}:${slot.portName}`}
+                    type="button"
+                    className={`pick-step-pill ${isActive ? 'is-active' : ''} ${
+                      filled ? 'is-filled' : ''
+                    }`}
+                    onClick={() => setGeometryPickSlotIndex(idx)}
+                  >
+                    <span>
+                      {idx + 1}. {slot.label}
+                    </span>
+                    {filled ? <span className="pick-step-val">✓ {names}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          <div className="pick-hud-row">
+            <span className="pick-hud-sub">点击图上{pickTargetKindLabel}，或快捷点选：</span>
+            <div className="pick-quick-chips">
+              {pickCandidates.map((cand) => {
+                const selected = activePickSelectedIds.has(cand.id);
+                return (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    className={`pick-cand-chip ${selected ? 'is-selected' : ''} ${
+                      hoveredPickId === cand.id ? 'is-hovered' : ''
+                    }`}
+                    onMouseEnter={() => setHoveredPickId(cand.id)}
+                    onMouseLeave={() => setHoveredPickId((cur) => (cur === cand.id ? null : cur))}
+                    onClick={(e) => {
+                      if (selected && geometryPickSession.multiSelect) {
+                        removeGeometryPickTarget(
+                          geometryPickSession.mode === 'import'
+                            ? geometryPickSession.activeSlotIndex
+                            : 0,
+                          cand.id,
+                        );
+                      } else {
+                        pickGeometryTargetOnCanvas(cand.id, { toggle: e.shiftKey });
+                      }
+                    }}
+                  >
+                    <span className={`node-direct-tag kind-${cand.kind}`}>
+                      {formatGeometryTargetShortTag(cand)}
+                    </span>
+                    <span>{cand.name}</span>
+                    {selected ? <span className="pick-cand-x">✓</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <svg
         ref={svgRef}
-        className={`canvas-svg ${canvasTool !== 'select' ? 'is-drawing' : ''}`}
+        className={`canvas-svg ${canvasTool !== 'select' ? 'is-drawing' : ''} ${
+          isPickMode ? 'is-picking' : ''
+        }`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -742,46 +1098,110 @@ export function CanvasView() {
           })()}
         </g>
 
-        {constructionPath ? (
-          <g>
-            <path
-              d={constructionPath}
-              className="construction-shape"
-              fill={constructionValid ? 'rgba(96,165,250,0.10)' : 'rgba(239,68,68,0.08)'}
-              stroke={constructionValid ? '#60a5fa' : '#ef4444'}
-              strokeWidth={selectedItemId === constructionItem?.id ? 3 : 2}
-              strokeDasharray={constructionValid ? undefined : '7 5'}
-              pointerEvents="none"
-            />
-            {/* 命中层：只有轮廓线本身可点选，轮廓内的填充区域不再拦截钢筋的点击 */}
-            <path
-              d={constructionPath}
-              fill="none"
-              stroke="transparent"
-              strokeWidth={12}
-              strokeLinejoin="round"
-              style={{ cursor: canvasTool === 'select' ? 'pointer' : undefined }}
-              onPointerDown={(e) => {
-                if (canvasTool !== 'select') return;
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                if (canvasTool !== 'select') return;
-                e.stopPropagation();
-                if (constructionItem) selectItem(constructionItem.id);
-              }}
-            >
-              <title>外轮廓 · 点击轮廓线选中</title>
-            </path>
-          </g>
+        {constructionPath && constructionItem ? (
+          (() => {
+            const pickable = isPickMode && pickCandidateIdSet.has(constructionItem.id);
+            const pickHovered = pickable && hoveredPickId === constructionItem.id;
+            const pickSelected = pickable && activePickSelectedIds.has(constructionItem.id);
+            const segTargetHighlight = !isPickMode && activeSegmentTargetIds.has(constructionItem.id);
+            return (
+              <g>
+                {pickHovered || pickSelected || segTargetHighlight ? (
+                  <path
+                    d={constructionPath}
+                    fill="none"
+                    stroke={pickSelected ? '#22c55e' : '#38bdf8'}
+                    strokeWidth={pickHovered || pickSelected ? 10 : 7}
+                    strokeLinejoin="round"
+                    opacity={pickHovered || pickSelected ? 0.35 : 0.22}
+                    pointerEvents="none"
+                  />
+                ) : null}
+                <path
+                  d={constructionPath}
+                  className="construction-shape"
+                  fill={constructionValid ? 'rgba(96,165,250,0.10)' : 'rgba(239,68,68,0.08)'}
+                  stroke={
+                    pickSelected
+                      ? '#22c55e'
+                      : pickHovered
+                        ? '#38bdf8'
+                        : constructionValid
+                          ? '#60a5fa'
+                          : '#ef4444'
+                  }
+                  strokeWidth={
+                    pickHovered || pickSelected
+                      ? 3.5
+                      : selectedItemId === constructionItem.id
+                        ? 3
+                        : 2
+                  }
+                  strokeDasharray={constructionValid ? undefined : '7 5'}
+                  pointerEvents="none"
+                />
+                {/* 命中层：只有轮廓线本身可点选，轮廓内的填充区域不再拦截钢筋的点击 */}
+                <path
+                  d={constructionPath}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={pickable ? 16 : 12}
+                  strokeLinejoin="round"
+                  style={{
+                    cursor: pickable
+                      ? 'crosshair'
+                      : canvasTool === 'select' && !isPickMode
+                        ? 'pointer'
+                        : undefined,
+                    pointerEvents: isPickMode && !pickable ? 'none' : undefined,
+                  }}
+                  onPointerEnter={pickable ? () => setHoveredPickId(constructionItem.id) : undefined}
+                  onPointerLeave={
+                    pickable
+                      ? () => setHoveredPickId((cur) => (cur === constructionItem.id ? null : cur))
+                      : undefined
+                  }
+                  onPointerDown={(e) => {
+                    if (canvasTool !== 'select') return;
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    if (canvasTool !== 'select') return;
+                    e.stopPropagation();
+                    if (pickable) {
+                      pickGeometryTargetOnCanvas(constructionItem.id, { toggle: e.shiftKey });
+                    } else if (!isPickMode) {
+                      selectItem(constructionItem.id);
+                    }
+                  }}
+                >
+                  <title>
+                    {pickable
+                      ? `点击选择目标轮廓：${constructionItem.name}`
+                      : '外轮廓 · 点击轮廓线选中'}
+                  </title>
+                </path>
+              </g>
+            );
+          })()
         ) : null}
 
         {guideItems.map((item) => {
           if (!item.guideLine) return null;
           const res = results[item.id];
           const valid = res?.valid !== false;
-          const color = valid ? item.color ?? '#c084fc' : '#ef4444';
-          const isSelected = item.id === selectedItemId;
+          const pickable = isPickMode && pickCandidateIdSet.has(item.id);
+          const pickHovered = pickable && hoveredPickId === item.id;
+          const pickSelected = pickable && activePickSelectedIds.has(item.id);
+          const segTargetHighlight = !isPickMode && activeSegmentTargetIds.has(item.id);
+          const color = pickSelected
+            ? '#22c55e'
+            : pickHovered
+              ? '#38bdf8'
+              : valid
+                ? item.color ?? '#c084fc'
+                : '#ef4444';
+          const isSelected = !isPickMode && item.id === selectedItemId;
           const mode = item.guideLine.mode ?? 'segment';
 
           if (mode === 'horizontal' || mode === 'vertical') {
@@ -804,15 +1224,15 @@ export function CanvasView() {
             const isDraggingThis = draggingKey === `axis:${item.id}`;
             return (
               <g key={item.id} className="guide-line-group">
-                {isSelected || isDraggingThis ? (
+                {isSelected || isDraggingThis || pickHovered || pickSelected || segTargetHighlight ? (
                   <line
                     x1={x1}
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke={color}
+                    stroke={segTargetHighlight ? '#38bdf8' : color}
                     strokeWidth={10}
-                    opacity={isDraggingThis ? 0.28 : 0.18}
+                    opacity={pickHovered || pickSelected ? 0.34 : isDraggingThis ? 0.28 : 0.18}
                     pointerEvents="none"
                   />
                 ) : null}
@@ -822,18 +1242,27 @@ export function CanvasView() {
                   x2={x2}
                   y2={y2}
                   stroke="transparent"
-                  strokeWidth={14}
+                  strokeWidth={pickable ? 18 : 14}
                   style={{
-                    cursor:
-                      canvasTool !== 'select'
+                    cursor: pickable
+                      ? 'crosshair'
+                      : canvasTool !== 'select' || isPickMode
                         ? undefined
                         : mode === 'horizontal'
                           ? 'ns-resize'
                           : 'ew-resize',
+                    pointerEvents: isPickMode && !pickable ? 'none' : undefined,
                   }}
+                  onPointerEnter={pickable ? () => setHoveredPickId(item.id) : undefined}
+                  onPointerLeave={
+                    pickable
+                      ? () => setHoveredPickId((cur) => (cur === item.id ? null : cur))
+                      : undefined
+                  }
                   onPointerDown={(e) => {
                     if (canvasTool !== 'select' || e.button !== 0) return;
                     e.stopPropagation();
+                    if (isPickMode) return;
                     selectItem(item.id);
                     svgRef.current?.setPointerCapture(e.pointerId);
                     dragAxisGuideRef.current = {
@@ -847,8 +1276,13 @@ export function CanvasView() {
                     };
                     setDraggingKey(`axis:${item.id}`);
                   }}
+                  onClick={(e) => {
+                    if (!pickable) return;
+                    e.stopPropagation();
+                    pickGeometryTargetOnCanvas(item.id, { toggle: e.shiftKey });
+                  }}
                 >
-                  <title>{`${axisText} · 拖拽移动`}</title>
+                  <title>{pickable ? `点击选择目标参考线：${axisText}` : `${axisText} · 拖拽移动`}</title>
                 </line>
                 <line
                   x1={x1}
@@ -856,7 +1290,7 @@ export function CanvasView() {
                   x2={x2}
                   y2={y2}
                   stroke={color}
-                  strokeWidth={isSelected || isDraggingThis ? 2.2 : 1.5}
+                  strokeWidth={isSelected || isDraggingThis || pickHovered || pickSelected ? 2.6 : 1.5}
                   strokeDasharray="10 4 2 4"
                   pointerEvents="none"
                 />
@@ -864,7 +1298,7 @@ export function CanvasView() {
                   x={labelX}
                   y={labelY}
                   className="control-point-label"
-                  fill={isSelected || isDraggingThis ? color : canvasColors.label}
+                  fill={isSelected || isDraggingThis || pickHovered || pickSelected ? color : canvasColors.label}
                   pointerEvents="none"
                 >
                   {axisText}
@@ -883,16 +1317,16 @@ export function CanvasView() {
           );
           return (
             <g key={item.id} className="guide-line-group">
-              {isSelected ? (
+              {isSelected || pickHovered || pickSelected || segTargetHighlight ? (
                 <line
                   x1={sp0.x}
                   y1={sp0.y}
                   x2={sp1.x}
                   y2={sp1.y}
-                  stroke={color}
-                  strokeWidth={9}
+                  stroke={segTargetHighlight ? '#38bdf8' : color}
+                  strokeWidth={10}
                   strokeLinecap="round"
-                  opacity={0.18}
+                  opacity={pickHovered || pickSelected ? 0.34 : 0.18}
                   pointerEvents="none"
                 />
               ) : null}
@@ -902,8 +1336,21 @@ export function CanvasView() {
                 x2={sp1.x}
                 y2={sp1.y}
                 stroke="transparent"
-                strokeWidth={12}
-                style={{ cursor: canvasTool === 'select' ? 'pointer' : undefined }}
+                strokeWidth={pickable ? 16 : 12}
+                style={{
+                  cursor: pickable
+                    ? 'crosshair'
+                    : canvasTool === 'select' && !isPickMode
+                      ? 'pointer'
+                      : undefined,
+                  pointerEvents: isPickMode && !pickable ? 'none' : undefined,
+                }}
+                onPointerEnter={pickable ? () => setHoveredPickId(item.id) : undefined}
+                onPointerLeave={
+                  pickable
+                    ? () => setHoveredPickId((cur) => (cur === item.id ? null : cur))
+                    : undefined
+                }
                 onPointerDown={(e) => {
                   if (canvasTool !== 'select') return;
                   e.stopPropagation();
@@ -911,10 +1358,18 @@ export function CanvasView() {
                 onClick={(e) => {
                   if (canvasTool !== 'select') return;
                   e.stopPropagation();
-                  selectItem(item.id);
+                  if (pickable) {
+                    pickGeometryTargetOnCanvas(item.id, { toggle: e.shiftKey });
+                  } else if (!isPickMode) {
+                    selectItem(item.id);
+                  }
                 }}
               >
-                <title>{`${item.name} · 辅助线 · 长 ${len.toFixed(0)} mm`}</title>
+                <title>
+                  {pickable
+                    ? `点击选择目标参考线：${item.name}`
+                    : `${item.name} · 辅助线 · 长 ${len.toFixed(0)} mm`}
+                </title>
               </line>
               <line
                 x1={sp0.x}
@@ -922,7 +1377,7 @@ export function CanvasView() {
                 x2={sp1.x}
                 y2={sp1.y}
                 stroke={color}
-                strokeWidth={isSelected ? 2.2 : 1.5}
+                strokeWidth={isSelected || pickHovered || pickSelected ? 2.6 : 1.5}
                 strokeDasharray="10 4 2 4"
                 strokeLinecap="round"
                 pointerEvents="none"
@@ -934,7 +1389,7 @@ export function CanvasView() {
                 y={my - 7}
                 textAnchor="middle"
                 className="control-point-label"
-                fill={isSelected ? color : canvasColors.label}
+                fill={isSelected || pickHovered || pickSelected ? color : canvasColors.label}
                 pointerEvents="none"
               >
                 {item.name}
@@ -948,19 +1403,44 @@ export function CanvasView() {
           const rebars = res?.rebars;
           if (!rebars?.length) return null;
           const valid = res.valid !== false;
+          const pickable = isPickMode && pickCandidateIdSet.has(item.id);
+          const pickDisabled = isPickMode && !pickable;
+          const pickHovered = pickable && hoveredPickId === item.id;
+          const pickSelected = pickable && activePickSelectedIds.has(item.id);
+          const segTargetHighlight = !isPickMode && activeSegmentTargetIds.has(item.id);
+          const isNormalSelected = !isPickMode && item.id === selectedItemId;
+
+          const haloColor = pickSelected
+            ? '#22c55e'
+            : pickHovered || segTargetHighlight
+              ? '#38bdf8'
+              : '#ef4444';
+          const showHalo = isNormalSelected || pickHovered || pickSelected || segTargetHighlight;
+          const strokeColor = pickSelected
+            ? '#22c55e'
+            : pickHovered
+              ? '#38bdf8'
+              : isNormalSelected
+                ? '#ef4444'
+                : item.color ?? '#f97316';
+
           return (
-            <g key={item.id}>
-              {item.id === selectedItemId
+            <g
+              key={item.id}
+              opacity={pickDisabled ? 0.3 : 1}
+              pointerEvents={pickDisabled ? 'none' : undefined}
+            >
+              {showHalo
                 ? rebars.map((r, i) => (
                     <path
                       key={`halo-${i}`}
                       d={chainToScreenPath(r.chain, view)}
                       fill="none"
-                      stroke="#ef4444"
-                      strokeWidth={Math.max(6, r.diameter * view.scale + 8)}
+                      stroke={haloColor}
+                      strokeWidth={Math.max(8, r.diameter * view.scale + 10)}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity={0.32}
+                      opacity={pickHovered || pickSelected ? 0.38 : 0.28}
                       pointerEvents="none"
                     />
                   ))
@@ -969,20 +1449,287 @@ export function CanvasView() {
                 <RebarPath
                   key={i}
                   itemName={item.name}
-                  color={item.id === selectedItemId ? '#ef4444' : item.color ?? '#f97316'}
+                  color={strokeColor}
                   rebar={r}
                   index={i}
                   view={view}
                   valid={valid}
-                  interactive={canvasTool === 'select'}
-                  onSelect={() => selectItem(item.id)}
+                  interactive={pickable || (!isPickMode && canvasTool === 'select')}
+                  pickable={pickable}
+                  onHoverChange={
+                    pickable
+                      ? (hovering) =>
+                          setHoveredPickId((cur) =>
+                            hovering ? item.id : cur === item.id ? null : cur,
+                          )
+                      : undefined
+                  }
+                  onSelect={(e) => {
+                    if (pickable) {
+                      pickGeometryTargetOnCanvas(item.id, { toggle: e.shiftKey });
+                    } else if (!isPickMode) {
+                      selectItem(item.id);
+                    }
+                  }}
                 />
               ))}
             </g>
           );
         })}
 
-        {editableShape && canvasTool === 'select' ? (
+        {/* 导入选目标时的实时钢筋预览 */}
+        {importPreviewRebars.length ? (
+          <g className="import-preview-layer" pointerEvents="none">
+            {importPreviewRebars.map((r, i) => {
+              const d = chainToScreenPath({ curves: r.curves, closed: r.closed }, view);
+              return (
+                <g key={`imp-prev-${i}`}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth={Math.max(7, r.diameter * view.scale + 8)}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={0.22}
+                  />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth={Math.max(2, r.diameter * view.scale)}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray="8 5"
+                  />
+                </g>
+              );
+            })}
+          </g>
+        ) : null}
+
+        {/* 钢筋段落交互层：可点选段落曲线与菱形端点编辑未连线参数 */}
+        {!isPickMode && editableSegments.length && selectedItem ? (
+          <g className="segment-edit-layer">
+            {/* 段落曲线点击命中与高亮 */}
+            {editableSegments.map((seg) => {
+              if (!seg.segmentCurves.length) return null;
+              const d = chainToScreenPath({ curves: seg.segmentCurves, closed: false }, view);
+              const isSegActive = seg.nodeId === selectedSegmentNodeId;
+              const isSegHovered = seg.nodeId === hoveredSegmentId;
+              const dia = selectedItem.diameter ?? 16;
+              return (
+                <g key={`seg-curve-${seg.nodeId}`}>
+                  {isSegActive || isSegHovered ? (
+                    <>
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke={isSegActive ? '#f59e0b' : '#38bdf8'}
+                        strokeWidth={Math.max(8, dia * view.scale + 9)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={isSegActive ? 0.34 : 0.24}
+                        pointerEvents="none"
+                      />
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke={isSegActive ? '#f59e0b' : '#38bdf8'}
+                        strokeWidth={Math.max(2.6, dia * view.scale + 1.2)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        pointerEvents="none"
+                      />
+                    </>
+                  ) : null}
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={Math.max(12, dia * view.scale + 8)}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={{ cursor: 'pointer' }}
+                    onPointerEnter={() => setHoveredSegmentId(seg.nodeId)}
+                    onPointerLeave={() =>
+                      setHoveredSegmentId((cur) => (cur === seg.nodeId ? null : cur))
+                    }
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectSegmentNode(seg.nodeId);
+                    }}
+                  >
+                    <title>{`S${seg.index} ${seg.displayLabel} · 点击编辑段落参数`}</title>
+                  </path>
+                </g>
+              );
+            })}
+
+            {/* 段落端点菱形手柄 */}
+            {segmentEndpointClusters.map((cluster) => {
+              const activeInCluster = cluster.segments.find(
+                (s) => s.nodeId === selectedSegmentNodeId,
+              );
+              const hoveredInCluster = cluster.segments.find(
+                (s) => s.nodeId === hoveredSegmentId,
+              );
+              const primary = activeInCluster ?? hoveredInCluster ?? cluster.segments[0];
+              const isActive = Boolean(activeInCluster);
+              const isHovered = Boolean(hoveredInCluster);
+              const hasErr = cluster.segments.some((s) => s.hasError);
+              const accent = hasErr ? '#ef4444' : isActive ? '#f59e0b' : '#0ea5e9';
+              const overlapsControlPoint = controlPoints.some((cp) => {
+                const cpScreen = toScreen({ x: cp.x, y: cp.y }, view);
+                return Math.hypot(cpScreen.x - cluster.screen.x, cpScreen.y - cluster.screen.y) < 12;
+              });
+              const sp = overlapsControlPoint
+                ? { x: cluster.screen.x + 18, y: cluster.screen.y + 18 }
+                : cluster.screen;
+              const segNode = selectedItem.graph.nodes.find((n) => n.id === primary.nodeId);
+              const summary = segNode
+                ? summarizeSegmentParams(segNode, primary.editablePorts, items)
+                : '';
+
+              return (
+                <g
+                  key={`seg-ep-${cluster.key}`}
+                  className={`segment-endpoint-handle ${isActive ? 'is-active' : ''}`}
+                  transform={`translate(${sp.x}, ${sp.y})`}
+                  style={{ cursor: 'pointer' }}
+                  onPointerEnter={() => setHoveredSegmentId(primary.nodeId)}
+                  onPointerLeave={() =>
+                    setHoveredSegmentId((cur) =>
+                      cluster.segments.some((s) => s.nodeId === cur) ? null : cur,
+                    )
+                  }
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isActive && cluster.segments.length > 1) {
+                      const curIdx = cluster.segments.findIndex(
+                        (s) => s.nodeId === selectedSegmentNodeId,
+                      );
+                      const nextSeg = cluster.segments[(curIdx + 1) % cluster.segments.length];
+                      selectSegmentNode(nextSeg.nodeId);
+                    } else {
+                      selectSegmentNode(primary.nodeId);
+                    }
+                  }}
+                >
+                  {overlapsControlPoint ? (
+                    <line
+                      x1={-18}
+                      y1={-18}
+                      x2={0}
+                      y2={0}
+                      stroke={accent}
+                      strokeWidth={1.2}
+                      strokeDasharray="3 2"
+                      opacity={0.75}
+                      pointerEvents="none"
+                    />
+                  ) : null}
+                  <circle r={14} fill="transparent" />
+                  {/* 选中段落时在端点绘制前进切向小箭头 */}
+                  {isActive && primary.tangent
+                    ? (() => {
+                        const tl = Math.hypot(primary.tangent.x, primary.tangent.y) || 1;
+                        const dx = primary.tangent.x / tl;
+                        const dy = -primary.tangent.y / tl;
+                        const len = 24;
+                        const tx = dx * len;
+                        const ty = dy * len;
+                        const bx = tx - dx * 6;
+                        const by = ty - dy * 6;
+                        return (
+                          <g pointerEvents="none">
+                            <line
+                              x1={0}
+                              y1={0}
+                              x2={tx}
+                              y2={ty}
+                              stroke="#f59e0b"
+                              strokeWidth={2}
+                              strokeLinecap="round"
+                            />
+                            <polygon
+                              points={`${tx},${ty} ${bx - dy * 4},${by + dx * 4} ${bx + dy * 4},${by - dx * 4}`}
+                              fill="#f59e0b"
+                            />
+                          </g>
+                        );
+                      })()
+                    : null}
+                  <circle
+                    r={isActive ? 10 : isHovered ? 8.5 : 7}
+                    fill={accent}
+                    opacity={isActive ? 0.28 : isHovered ? 0.22 : 0.14}
+                  />
+                  <rect
+                    x={isActive ? -5.5 : -4.5}
+                    y={isActive ? -5.5 : -4.5}
+                    width={isActive ? 11 : 9}
+                    height={isActive ? 11 : 9}
+                    rx={1.5}
+                    transform="rotate(45)"
+                    fill={isActive ? accent : canvasColors.pointFill}
+                    stroke={accent}
+                    strokeWidth={2}
+                  />
+                  {cluster.segments.length > 1 ? (
+                    <g transform="translate(8, 8)" pointerEvents="none">
+                      <circle r={6.5} fill={accent} />
+                      <text
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill="#ffffff"
+                        fontSize={9}
+                        fontWeight={700}
+                      >
+                        {cluster.segments.length}
+                      </text>
+                    </g>
+                  ) : null}
+                  {isActive || isHovered ? (
+                    <text
+                      x={11}
+                      y={-9}
+                      className="control-point-label"
+                      fill={isActive ? '#f59e0b' : canvasColors.labelActive}
+                      pointerEvents="none"
+                    >
+                      {`S${primary.index} ${primary.displayLabel}${summary ? ` · ${summary}` : ''}`}
+                    </text>
+                  ) : (
+                    <text
+                      x={9}
+                      y={-7}
+                      className="control-point-label"
+                      fill={canvasColors.label}
+                      fontSize={10}
+                      pointerEvents="none"
+                    >
+                      S{primary.index}
+                    </text>
+                  )}
+                  <title>
+                    {`S${primary.index} ${primary.displayLabel}${summary ? ` (${summary})` : ''} · 点击编辑段落参数`}
+                  </title>
+                </g>
+              );
+            })}
+          </g>
+        ) : null}
+
+        {editableShape && canvasTool === 'select' && !isPickMode ? (
           <g className="vertex-edit-layer">
             {edgeMidpoints.map((mid) => {
               const sp = toScreen(mid.point, view);
@@ -1101,7 +1848,8 @@ export function CanvasView() {
           </g>
         ) : null}
 
-        {controlPoints.map((cp) => {
+        {!isPickMode
+          ? controlPoints.map((cp) => {
           const sp = toScreen({ x: cp.x, y: cp.y }, view);
           const isDragging = draggingKey === cp.key;
           const active = cp.selected || isDragging;
@@ -1162,7 +1910,8 @@ export function CanvasView() {
               <title>{`${coordText} · 拖拽移动`}</title>
             </g>
           );
-        })}
+        })
+          : null}
 
         {drawPreview
           ? (() => {
@@ -1244,6 +1993,216 @@ export function CanvasView() {
           </text>
         ) : null}
       </svg>
+
+      {/* 画布底部浮动段落参数编辑条：点击钢筋段落端点或段落后直接修改未连线参数或图选目标 */}
+      {!isPickMode && activeSegment && activeSegmentNode && selectedItem ? (
+        <div
+          className="seg-float-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="seg-float-head">
+            <span className="seg-list-badge">S{activeSegment.index}</span>
+            <span className="seg-float-title">{activeSegment.displayLabel}</span>
+            {editableSegments.length > 1 ? (
+              <div className="seg-float-nav">
+                <button
+                  type="button"
+                  className="ghost-button compact-button"
+                  onClick={() => {
+                    const idx = editableSegments.findIndex((s) => s.nodeId === activeSegment.nodeId);
+                    const prev =
+                      editableSegments[(idx - 1 + editableSegments.length) % editableSegments.length];
+                    selectSegmentNode(prev.nodeId);
+                  }}
+                  title="上一段"
+                >
+                  ‹
+                </button>
+                <span className="muted">
+                  {activeSegment.index}/{editableSegments.length}
+                </span>
+                <button
+                  type="button"
+                  className="ghost-button compact-button"
+                  onClick={() => {
+                    const idx = editableSegments.findIndex((s) => s.nodeId === activeSegment.nodeId);
+                    const next = editableSegments[(idx + 1) % editableSegments.length];
+                    selectSegmentNode(next.nodeId);
+                  }}
+                  title="下一段"
+                >
+                  ›
+                </button>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => selectSegmentNode(null)}
+              title="关闭段落编辑 (Esc)"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="seg-float-fields">
+            {activeSegment.editablePorts.map(({ port, kind }) => {
+              if (kind === 'number') {
+                const val = Number(activeSegmentNode.data.values?.[port.name] ?? port.default ?? 0);
+                const isAngle = port.name === 'turnAngle' || port.name === 'angle';
+                return (
+                  <div className="seg-float-field" key={port.name}>
+                    <span className="seg-float-label">{port.label}</span>
+                    <input
+                      type="number"
+                      className="seg-float-input"
+                      step={isAngle ? 5 : 10}
+                      value={Number.isFinite(val) ? val : 0}
+                      onChange={(e) =>
+                        updateNodeValues(selectedItem.id, activeSegment.nodeId, {
+                          [port.name]: Number(e.target.value),
+                        })
+                      }
+                    />
+                    <span className="seg-float-unit">{isAngle ? '°' : 'mm'}</span>
+                    {isAngle ? (
+                      <div className="seg-float-chips">
+                        {[-90, -45, 0, 45, 90].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            className={`ghost-button compact-button ${
+                              Math.abs((Number.isFinite(val) ? val : 0) - deg) < 1e-4
+                                ? 'is-active'
+                                : ''
+                            }`}
+                            onClick={() =>
+                              updateNodeValues(selectedItem.id, activeSegment.nodeId, {
+                                [port.name]: deg,
+                              })
+                            }
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              }
+
+              if (kind === 'boolean') {
+                const checked = Boolean(activeSegmentNode.data.values?.[port.name] ?? port.default);
+                return (
+                  <label className="seg-float-field" key={port.name}>
+                    <span className="seg-float-label">{port.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        updateNodeValues(selectedItem.id, activeSegment.nodeId, {
+                          [port.name]: e.target.checked,
+                        })
+                      }
+                    />
+                  </label>
+                );
+              }
+
+              if (kind === 'point' || kind === 'vector') {
+                const raw =
+                  activeSegmentNode.data.values?.[port.name] ??
+                  (port.default as { x: number; y: number } | undefined) ?? { x: 0, y: 0 };
+                const px = Number(raw?.x ?? 0);
+                const py = Number(raw?.y ?? 0);
+                return (
+                  <div className="seg-float-field" key={port.name}>
+                    <span className="seg-float-label">{port.label}</span>
+                    <span className="seg-float-unit">X</span>
+                    <input
+                      type="number"
+                      className="seg-float-input"
+                      step={10}
+                      value={Number.isFinite(px) ? px : 0}
+                      onChange={(e) =>
+                        updateNodeValues(selectedItem.id, activeSegment.nodeId, {
+                          [port.name]: { x: Number(e.target.value), y: py },
+                        })
+                      }
+                    />
+                    <span className="seg-float-unit">Y</span>
+                    <input
+                      type="number"
+                      className="seg-float-input"
+                      step={10}
+                      value={Number.isFinite(py) ? py : 0}
+                      onChange={(e) =>
+                        updateNodeValues(selectedItem.id, activeSegment.nodeId, {
+                          [port.name]: { x: px, y: Number(e.target.value) },
+                        })
+                      }
+                    />
+                  </div>
+                );
+              }
+
+              if (kind === 'geometry') {
+                const cands = getCandidateGeometryItems(items, selectedItem.id);
+                const rawIds = getDirectTargetIds(activeSegmentNode, port.name);
+                const boundItems = cands.filter((c) => rawIds.includes(c.id));
+                return (
+                  <div className="seg-float-field seg-float-geom" key={port.name}>
+                    <span className="seg-float-label">{port.label}</span>
+                    <div className="seg-float-targets">
+                      {boundItems.length ? (
+                        boundItems.map((bi) => (
+                          <span className="seg-target-pill" key={bi.id}>
+                            <span className={`node-direct-tag kind-${bi.kind}`}>
+                              {formatGeometryTargetShortTag(bi)}
+                            </span>
+                            {bi.name}
+                            <button
+                              type="button"
+                              className="seg-target-rm"
+                              title="移除此目标"
+                              onClick={() =>
+                                updateNodeDirectTargets(
+                                  selectedItem.id,
+                                  activeSegment.nodeId,
+                                  port.name,
+                                  rawIds.filter((id) => id !== bi.id),
+                                )
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="muted">未选目标</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="primary-cta-btn compact-cta"
+                      onClick={() =>
+                        startEditGeometryPick(selectedItem.id, activeSegment.nodeId, port.name)
+                      }
+                    >
+                      图上重选
+                    </button>
+                  </div>
+                );
+              }
+
+              return null;
+            })}
+          </div>
+          {activeSegment.hasError && activeSegment.errorMessage ? (
+            <div className="seg-float-error">{activeSegment.errorMessage}</div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1256,6 +2215,8 @@ function RebarPath({
   view,
   valid,
   interactive,
+  pickable,
+  onHoverChange,
   onSelect,
 }: {
   itemName: string;
@@ -1265,30 +2226,57 @@ function RebarPath({
   view: View;
   valid: boolean;
   interactive: boolean;
-  onSelect: () => void;
+  pickable?: boolean;
+  onHoverChange?: (hovering: boolean) => void;
+  onSelect: (e: React.MouseEvent<SVGPathElement>) => void;
 }) {
   const d = chainToScreenPath(rebar.chain, view);
   return (
-    <path
-      d={d}
-      fill="none"
-      stroke={valid ? color : '#ef4444'}
-      strokeWidth={Math.max(1, rebar.diameter * view.scale)}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeDasharray={valid ? undefined : '7 5'}
-      className="rebar-path"
-      onPointerDown={(e) => {
-        if (!interactive) return;
-        e.stopPropagation();
-      }}
-      onClick={(e) => {
-        if (!interactive) return;
-        e.stopPropagation();
-        onSelect();
-      }}
-    >
-      <title>{`${itemName} · 第 ${index + 1} 根 · Ø${rebar.diameter}`}</title>
-    </path>
+    <g>
+      {pickable ? (
+        <path
+          d={d}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={Math.max(14, rebar.diameter * view.scale + 10)}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{ cursor: 'crosshair' }}
+          onPointerEnter={() => onHoverChange?.(true)}
+          onPointerLeave={() => onHoverChange?.(false)}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(e);
+          }}
+        >
+          <title>{`点击选择目标钢筋：${itemName}`}</title>
+        </path>
+      ) : null}
+      <path
+        d={d}
+        fill="none"
+        stroke={valid ? color : '#ef4444'}
+        strokeWidth={Math.max(1, rebar.diameter * view.scale)}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray={valid ? undefined : '7 5'}
+        className="rebar-path"
+        style={pickable ? { pointerEvents: 'none' } : undefined}
+        onPointerDown={(e) => {
+          if (!interactive || pickable) return;
+          e.stopPropagation();
+        }}
+        onClick={(e) => {
+          if (!interactive || pickable) return;
+          e.stopPropagation();
+          onSelect(e);
+        }}
+      >
+        <title>{`${itemName} · 第 ${index + 1} 根 · Ø${rebar.diameter}`}</title>
+      </path>
+    </g>
   );
 }

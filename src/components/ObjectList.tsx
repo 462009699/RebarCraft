@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { resolveItemDiameter } from '../engine';
+import { getAllDirectTargetItemIds } from '../directTargets';
 import { useAppStore } from '../store';
 import type { Item } from '../model';
 
@@ -54,11 +55,13 @@ export function ObjectList() {
   const refCount = (item: Item) =>
     items.filter((other) =>
       other.graph.nodes.some((n) => {
-        if (!n.data.kind.startsWith('ref.')) return false;
-        if (n.data.kind === 'ref.construction') return item.kind === 'construction';
-        if (n.data.props.targetItemId === item.id) return true;
-        const ids = n.data.props.targetItemIds;
-        return Array.isArray(ids) && ids.includes(item.id);
+        if (n.data.kind.startsWith('ref.')) {
+          if (n.data.kind === 'ref.construction') return item.kind === 'construction';
+          if (n.data.props.targetItemId === item.id) return true;
+          const ids = n.data.props.targetItemIds;
+          if (Array.isArray(ids) && ids.includes(item.id)) return true;
+        }
+        return getAllDirectTargetItemIds(n, other.graph.edges).includes(item.id);
       }),
     ).length;
 

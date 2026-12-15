@@ -9,6 +9,15 @@ import {
   getNodeDef,
   getNodeInputs,
 } from './nodes';
+import {
+  describeSegmentNodeLabel,
+  findImportPickSlots,
+  getAllDirectTargetItemIds,
+  getCandidateGeometryItems,
+  getDirectTargetIds,
+  type AllowedTargetKind,
+  type ImportPickSlotKind,
+} from './directTargets';
 import type { Construction, GraphEdge, GraphNode, GuideLineData, GuideLineMode, Item, ItemResult, Vec2 } from './model';
 import defaultProject from './defaultProject.json';
 import {
@@ -59,6 +68,42 @@ const REBAR_COLORS = ['#f97316', '#22c55e', '#eab308', '#22d3ee', '#a78bfa', '#f
 
 export type { RebarGroupExport };
 export type CanvasTool = 'select' | 'drawContour' | 'drawRebar' | 'drawGuide';
+
+export interface GeometryPickSlot {
+  slotKind: ImportPickSlotKind;
+  nodeId: string;
+  portName: string;
+  variadic: boolean;
+  defaultMulti: boolean;
+  allowedKinds: AllowedTargetKind[];
+  label: string;
+  hint?: string;
+  selectedIds: string[];
+}
+
+export type GeometryPickSession =
+  | {
+      mode: 'import';
+      template: RebarGroupExport;
+      uniqueName: string;
+      slots: GeometryPickSlot[];
+      activeSlotIndex: number;
+      multiSelect: boolean;
+    }
+  | {
+      mode: 'edit';
+      targetKind: ImportPickSlotKind;
+      itemId: string;
+      nodeId: string;
+      portName: string;
+      variadic: boolean;
+      allowedKinds: AllowedTargetKind[];
+      label: string;
+      selectedIds: string[];
+      initialIds: string[];
+      multiSelect: boolean;
+      returnToGraph?: boolean;
+    };
 
 export type EvalMode = 'auto' | 'manual';
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -124,6 +169,8 @@ export interface AppState {
   dirty: Record<string, boolean>;
   selectedItemId: string;
   selectedNodeId: string | null;
+  selectedSegmentNodeId: string | null;
+  geometryPickSession: GeometryPickSession | null;
   view: 'canvas' | 'graph';
   canvasTool: CanvasTool;
   fitTick: number;
@@ -185,6 +232,22 @@ export interface AppState {
   selectItem: (id: string) => void;
   openGraph: (id: string) => void;
   selectNode: (nodeId: string | null) => void;
+  selectSegmentNode: (nodeId: string | null) => void;
+  updateNodeDirectTargets: (
+    itemId: string,
+    nodeId: string,
+    portName: string,
+    targetIds: string[],
+  ) => void;
+  startEditGeometryPick: (itemId: string, nodeId: string, portName: string) => void;
+  startEditRefPick: (itemId: string, nodeId: string) => void;
+  pickGeometryTargetOnCanvas: (targetItemId: string, options?: { toggle?: boolean }) => void;
+  selectAllGeometryPickTargets: () => void;
+  setGeometryPickSlotIndex: (index: number) => void;
+  setGeometryPickMultiSelect: (multi: boolean) => void;
+  removeGeometryPickTarget: (slotIndex: number, targetId: string) => void;
+  confirmGeometryPickStep: () => void;
+  cancelGeometryPick: () => void;
   setView: (view: 'canvas' | 'graph') => void;
   setMode: (mode: EvalMode) => void;
   setThemeMode: (mode: ThemeMode) => void;
@@ -694,32 +757,53 @@ function clearInvalidRefs(items: Item[]): Item[] {
     let itemChanged = false;
     const nodes = item.graph.nodes.map((node) => {
       const kind = node.data.kind;
-      if (!kind.startsWith('ref.') || kind === 'ref.construction') return node;
       const props = { ...node.data.props };
       let nodeChanged = false;
-      if (kind === 'ref.guideLine') {
-        const targetId = String(props.targetItemId ?? '');
-        const valid = items.some((i) => i.id === targetId && i.kind === 'guide');
-        if (targetId && !valid) {
-          props.targetItemId = '';
-          nodeChanged = true;
+      if (kind.startsWith('ref.') && kind !== 'ref.construction') {
+        if (kind === 'ref.guideLine') {
+          const targetId = String(props.targetItemId ?? '');
+          const valid = items.some((i) => i.id === targetId && i.kind === 'guide');
+          if (targetId && !valid) {
+            props.targetItemId = '';
+            nodeChanged = true;
+          }
+        } else if (kind === 'ref.rebarGroups') {
+          const ids = Array.isArray(props.targetItemIds)
+            ? props.targetItemIds.map((id: unknown) => String(id))
+            : [];
+          const valid = ids.filter((id: string) => isEarlierRebar(id, currentIndex));
+          if (valid.length !== ids.length) {
+            props.targetItemIds = valid;
+            nodeChanged = true;
+          }
+        } else {
+          const targetId = String(props.targetItemId ?? '');
+          const isParamRef = kind === 'ref.param' || kind === 'ref.point';
+          const valid = isParamRef ? isEarlier(targetId, currentIndex) : isEarlierRebar(targetId, currentIndex);
+          if (targetId && !valid) {
+            props.targetItemId = '';
+            if (isParamRef) props.paramKey = '';
+            nodeChanged = true;
+          }
         }
-      } else if (kind === 'ref.rebarGroups') {
-        const ids = Array.isArray(props.targetItemIds)
-          ? props.targetItemIds.map((id: unknown) => String(id))
-          : [];
-        const valid = ids.filter((id: string) => isEarlierRebar(id, currentIndex));
-        if (valid.length !== ids.length) {
-          props.targetItemIds = valid;
-          nodeChanged = true;
+      }
+      if (props.directTargets && typeof props.directTargets === 'object') {
+        const prevMap = props.directTargets as Record<string, unknown>;
+        const nextMap: Record<string, string[]> = {};
+        let directChanged = false;
+        for (const [portName, rawList] of Object.entries(prevMap)) {
+          const ids = Array.isArray(rawList) ? rawList.map((id) => String(id)).filter(Boolean) : [];
+          const valid = ids.filter((id) => {
+            const target = items.find((i) => i.id === id);
+            if (!target) return false;
+            if (target.kind === 'construction' || target.kind === 'guide') return true;
+            return isEarlierRebar(id, currentIndex);
+          });
+          nextMap[portName] = valid;
+          if (valid.length !== ids.length) directChanged = true;
         }
-      } else {
-        const targetId = String(props.targetItemId ?? '');
-        const isParamRef = kind === 'ref.param' || kind === 'ref.point';
-        const valid = isParamRef ? isEarlier(targetId, currentIndex) : isEarlierRebar(targetId, currentIndex);
-        if (targetId && !valid) {
-          props.targetItemId = '';
-          if (isParamRef) props.paramKey = '';
+        if (directChanged) {
+          props.directTargets = nextMap;
           nodeChanged = true;
         }
       }
@@ -744,14 +828,17 @@ function computeDirty(
       if (item.kind !== 'rebar' || dirty[item.id]) continue;
       const constructionId = items.find((i) => i.kind === 'construction')?.id ?? '';
       const targets = item.graph.nodes
-        .filter((n) => n.data.kind.startsWith('ref.'))
         .flatMap((n) => {
-          if (n.data.kind === 'ref.construction') return [constructionId];
           const ids: string[] = [];
-          const single = String(n.data.props.targetItemId ?? '');
-          if (single) ids.push(single);
-          const multi = n.data.props.targetItemIds;
-          if (Array.isArray(multi)) ids.push(...multi.map((id: unknown) => String(id)));
+          if (n.data.kind === 'ref.construction') {
+            ids.push(constructionId);
+          } else if (n.data.kind.startsWith('ref.')) {
+            const single = String(n.data.props.targetItemId ?? '');
+            if (single) ids.push(single);
+            const multi = n.data.props.targetItemIds;
+            if (Array.isArray(multi)) ids.push(...multi.map((id: unknown) => String(id)));
+          }
+          ids.push(...getAllDirectTargetItemIds(n, item.graph.edges));
           return ids;
         })
         .filter(Boolean);
@@ -1122,6 +1209,134 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   };
 
+  const applyEditPickIds = (
+    session: Extract<GeometryPickSession, { mode: 'edit' }>,
+    ids: string[],
+  ) => {
+    if (session.targetKind === 'directGeometry') {
+      get().updateNodeDirectTargets(session.itemId, session.nodeId, session.portName, ids);
+    } else if (session.targetKind === 'refRebarGroup' || session.targetKind === 'refGuideLine') {
+      get().updateNodeProps(session.itemId, session.nodeId, {
+        targetItemId: ids[0] ?? '',
+      });
+    } else if (session.targetKind === 'refRebarGroups') {
+      get().updateNodeProps(session.itemId, session.nodeId, {
+        targetItemIds: ids,
+      });
+    }
+  };
+
+  const finalizeImportRebarGroup = (
+    parsed: Partial<RebarGroupExport> & { kind?: string },
+    slotBindings?: Array<{
+      slotKind: ImportPickSlotKind;
+      nodeId: string;
+      portName: string;
+      selectedIds: string[];
+    }>,
+  ): boolean => {
+    const existing = get().items;
+    const rebarCount = existing.filter((i) => i.kind === 'rebar').length;
+    const newId = `g_${uid().slice(0, 8)}`;
+    const baseName = String(parsed.name ?? '').trim() || `钢筋组 ${rebarCount + 1}`;
+    const usedNames = new Set(existing.map((i) => i.name));
+    let uniqueName = baseName;
+    let suffix = 2;
+    while (usedNames.has(uniqueName)) {
+      uniqueName = `${baseName} (${suffix++})`;
+    }
+
+    const bound = autoBindGraphRefs(parsed.graph!, existing, newId, {
+      autoBindDirectTargets: !slotBindings?.length,
+    });
+
+    const clonedNodes: GraphNode[] = bound.graph.nodes.map((n) => {
+      const nextProps: Record<string, any> = { ...(n.data.props ?? {}) };
+      const matching = (slotBindings ?? []).filter((b) => b.nodeId === n.id);
+      if (matching.length) {
+        let directTouched = false;
+        const nextDirect: Record<string, string[]> = {
+          ...(nextProps.directTargets && typeof nextProps.directTargets === 'object'
+            ? (nextProps.directTargets as Record<string, string[]>)
+            : {}),
+        };
+        const nextLabels: Record<string, string[]> = {
+          ...(nextProps.directTargetLabels && typeof nextProps.directTargetLabels === 'object'
+            ? (nextProps.directTargetLabels as Record<string, string[]>)
+            : {}),
+        };
+        for (const b of matching) {
+          if (b.slotKind === 'directGeometry') {
+            nextDirect[b.portName] = b.selectedIds;
+            nextLabels[b.portName] = b.selectedIds
+              .map((id) => existing.find((item) => item.id === id)?.name)
+              .filter((name): name is string => Boolean(name));
+            directTouched = true;
+          } else if (b.slotKind === 'refRebarGroup' || b.slotKind === 'refGuideLine') {
+            nextProps.targetItemId = b.selectedIds[0] ?? '';
+          } else if (b.slotKind === 'refRebarGroups') {
+            nextProps.targetItemIds = b.selectedIds;
+          }
+        }
+        if (directTouched) {
+          nextProps.directTargets = nextDirect;
+          nextProps.directTargetLabels = nextLabels;
+        }
+      }
+      return {
+        ...n,
+        position: { x: Number(n.position?.x ?? 0), y: Number(n.position?.y ?? 0) },
+        data: {
+          ...n.data,
+          props: nextProps,
+        },
+      };
+    });
+
+    const clonedEdges: GraphEdge[] = bound.graph.edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      sourceHandle: e.sourceHandle,
+      target: e.target,
+      targetHandle: e.targetHandle,
+    }));
+
+    const inferredDiameter =
+      Number(parsed.diameter) > 0
+        ? Number(parsed.diameter)
+        : resolveItemDiameter({
+            id: newId,
+            kind: 'rebar',
+            name: uniqueName,
+            visible: true,
+            graph: { nodes: clonedNodes, edges: clonedEdges },
+          });
+    const newItem: Item = {
+      id: newId,
+      kind: 'rebar',
+      name: uniqueName,
+      color: parsed.color ?? REBAR_COLORS[rebarCount % REBAR_COLORS.length],
+      diameter: inferredDiameter,
+      visible: true,
+      graph: pruneGraph({ nodes: clonedNodes, edges: clonedEdges }),
+    };
+    const next = [...existing, newItem];
+    commit(next, newId);
+    set({
+      selectedItemId: newId,
+      selectedNodeId: null,
+      selectedSegmentNodeId: null,
+      geometryPickSession: null,
+      view: 'canvas',
+    });
+    get().setNotice(
+      bound.unboundCount > 0
+        ? `已导入钢筋「${uniqueName}」，有 ${bound.unboundCount} 处引用需在右侧属性栏重新选择`
+        : `已导入钢筋「${uniqueName}」`,
+    );
+    return true;
+  };
+
   return {
     appMode: 'home',
     freeSnapshot: initialFreeSnapshot,
@@ -1134,6 +1349,8 @@ export const useAppStore = create<AppState>((set, get) => {
     dirty: {},
     selectedItemId: initialConstructionId,
     selectedNodeId: null,
+    selectedSegmentNodeId: null,
+    geometryPickSession: null,
     view: 'canvas',
     canvasTool: 'select',
     fitTick: 0,
@@ -1203,6 +1420,8 @@ export const useAppStore = create<AppState>((set, get) => {
           dirty: freeSnapshot.dirty,
           selectedItemId: freeSnapshot.selectedItemId,
           selectedNodeId: null,
+          selectedSegmentNodeId: null,
+          geometryPickSession: null,
           view: 'canvas',
           canvasTool: 'select',
           history: freeSnapshot.history,
@@ -1220,6 +1439,8 @@ export const useAppStore = create<AppState>((set, get) => {
           capBeamEvaluated: evaluated,
           evaluationMode: state.capBeam.evaluationMode,
           selectedNodeId: null,
+          selectedSegmentNodeId: null,
+          geometryPickSession: null,
           view: 'canvas',
           canvasTool: 'select',
         });
@@ -1236,6 +1457,8 @@ export const useAppStore = create<AppState>((set, get) => {
           dirty: librarySnapshot.dirty,
           selectedItemId: librarySnapshot.selectedItemId,
           selectedNodeId: null,
+          selectedSegmentNodeId: null,
+          geometryPickSession: null,
           view: 'canvas',
           canvasTool: 'select',
           history: librarySnapshot.history,
@@ -1249,13 +1472,20 @@ export const useAppStore = create<AppState>((set, get) => {
           capBeamEditing: null,
           libraryEditing: false,
           selectedNodeId: null,
+          selectedSegmentNodeId: null,
+          geometryPickSession: null,
           view: 'canvas',
           canvasTool: 'select',
         });
       }
     },
 
-    setCanvasTool: (tool) => set({ canvasTool: tool }),
+    setCanvasTool: (tool) =>
+      set((s) => ({
+        canvasTool: tool,
+        ...(tool !== 'select' ? { geometryPickSession: null } : {}),
+        ...(tool !== 'select' ? { selectedSegmentNodeId: null } : { selectedSegmentNodeId: s.selectedSegmentNodeId }),
+      })),
 
     updateCapBeamParams: (patch) => {
       const state = get();
@@ -1433,6 +1663,8 @@ export const useAppStore = create<AppState>((set, get) => {
         dirty: {},
         selectedItemId,
         selectedNodeId: null,
+        selectedSegmentNodeId: null,
+        geometryPickSession: null,
         view: 'canvas',
         canvasTool: 'select',
         evaluationMode: state.capBeam.evaluationMode,
@@ -1450,6 +1682,8 @@ export const useAppStore = create<AppState>((set, get) => {
         capBeamEditing: null,
         capBeamEvaluated,
         selectedNodeId: null,
+        selectedSegmentNodeId: null,
+        geometryPickSession: null,
         view: 'canvas',
         history: {},
       });
@@ -1535,13 +1769,26 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     selectItem: (id) =>
-      set({ selectedItemId: id, selectedNodeId: null, view: 'canvas' }),
+      set((s) => ({
+        selectedItemId: id,
+        selectedNodeId: null,
+        selectedSegmentNodeId: s.selectedItemId === id ? s.selectedSegmentNodeId : null,
+        geometryPickSession: null,
+        view: 'canvas',
+      })),
     openGraph: (id) => {
       const state = get();
       if (state.appMode !== 'library') return;
       const target = state.items.find((i) => i.id === id);
       if (!target || target.simpleContour || target.simpleRebar) return;
-      set({ selectedItemId: id, selectedNodeId: null, view: 'graph', canvasTool: 'select' });
+      set({
+        selectedItemId: id,
+        selectedNodeId: null,
+        selectedSegmentNodeId: null,
+        geometryPickSession: null,
+        view: 'graph',
+        canvasTool: 'select',
+      });
     },
     selectNode: (nodeId) => {
       const state = get();
@@ -1568,13 +1815,400 @@ export const useAppStore = create<AppState>((set, get) => {
         view: nodeId ? 'graph' : state.view,
       });
     },
+    selectSegmentNode: (nodeId) => set({ selectedSegmentNodeId: nodeId }),
+    updateNodeDirectTargets: (itemId, nodeId, portName, targetIds) => {
+      const state = get();
+      const deduped = Array.from(new Set(targetIds.map((id) => String(id)).filter(Boolean)));
+      const labels = deduped
+        .map((id) => state.items.find((i) => i.id === id)?.name)
+        .filter((name): name is string => Boolean(name));
+      get().updateGraph(
+        itemId,
+        (graph) => ({
+          ...graph,
+          nodes: graph.nodes.map((n) => {
+            if (n.id !== nodeId) return n;
+            const prevDirect =
+              n.data.props?.directTargets && typeof n.data.props.directTargets === 'object'
+                ? (n.data.props.directTargets as Record<string, string[]>)
+                : {};
+            const prevLabels =
+              n.data.props?.directTargetLabels &&
+              typeof n.data.props.directTargetLabels === 'object'
+                ? (n.data.props.directTargetLabels as Record<string, string[]>)
+                : {};
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                props: {
+                  ...n.data.props,
+                  directTargets: { ...prevDirect, [portName]: deduped },
+                  directTargetLabels: { ...prevLabels, [portName]: labels },
+                },
+              },
+            };
+          }),
+        }),
+        { coalesceKey: `direct:${nodeId}:${portName}` },
+      );
+    },
+    startEditGeometryPick: (itemId, nodeId, portName) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === itemId);
+      const node = item?.graph.nodes.find((n) => n.id === nodeId);
+      if (!item || !node) return;
+      const def = getNodeDef(node.data.kind);
+      const port = def ? getNodeInputs(def, node).find((p) => p.name === portName) : undefined;
+      if (!port) return;
+      const allowedKinds: AllowedTargetKind[] = ['construction', 'guide', 'rebar'];
+      const candidates = getCandidateGeometryItems(state.items, itemId, allowedKinds);
+      if (!candidates.length) {
+        get().showToast('当前图中没有可选的轮廓、钢筋或参考线');
+        return;
+      }
+      const currentIds = getDirectTargetIds(node, portName).filter((id) =>
+        candidates.some((c) => c.id === id),
+      );
+      set({
+        selectedItemId: itemId,
+        view: 'canvas',
+        canvasTool: 'select',
+        geometryPickSession: {
+          mode: 'edit',
+          targetKind: 'directGeometry',
+          itemId,
+          nodeId,
+          portName,
+          variadic: Boolean(port.variadic),
+          allowedKinds,
+          label: `${describeSegmentNodeLabel(node)} · ${port.label}`,
+          selectedIds: currentIds,
+          initialIds: currentIds,
+          multiSelect: false,
+          returnToGraph: state.view === 'graph',
+        },
+      });
+    },
+    startEditRefPick: (itemId, nodeId) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === itemId);
+      const node = item?.graph.nodes.find((n) => n.id === nodeId);
+      if (!item || !node) return;
+      const kind = node.data.kind;
+      const def = getNodeDef(kind);
+      const customLabel = String(node.data.props?.label ?? '').trim();
+      const displayLabel = customLabel || def?.label || kind;
+
+      let targetKind: ImportPickSlotKind;
+      let allowedKinds: AllowedTargetKind[];
+      let variadic: boolean;
+      let portName: string;
+      let rawCurrentIds: string[];
+
+      if (kind === 'ref.rebarGroup') {
+        targetKind = 'refRebarGroup';
+        allowedKinds = ['rebar'];
+        variadic = false;
+        portName = 'targetItemId';
+        const cur = String(node.data.props?.targetItemId ?? '');
+        rawCurrentIds = cur ? [cur] : [];
+      } else if (kind === 'ref.rebarGroups') {
+        targetKind = 'refRebarGroups';
+        allowedKinds = ['rebar'];
+        variadic = true;
+        portName = 'targetItemIds';
+        rawCurrentIds = Array.isArray(node.data.props?.targetItemIds)
+          ? node.data.props.targetItemIds.map((id: unknown) => String(id)).filter(Boolean)
+          : [];
+      } else if (kind === 'ref.guideLine') {
+        targetKind = 'refGuideLine';
+        allowedKinds = ['guide'];
+        variadic = false;
+        portName = 'targetItemId';
+        const cur = String(node.data.props?.targetItemId ?? '');
+        rawCurrentIds = cur ? [cur] : [];
+      } else {
+        return;
+      }
+
+      const candidates = getCandidateGeometryItems(state.items, itemId, allowedKinds);
+      if (!candidates.length) {
+        get().showToast(
+          kind === 'ref.guideLine'
+            ? '当前图中没有可选的辅助线/参考线'
+            : '当前图中没有排在此钢筋之前的可选钢筋组',
+        );
+        return;
+      }
+      const currentIds = rawCurrentIds.filter((id) => candidates.some((c) => c.id === id));
+      set({
+        selectedItemId: itemId,
+        view: 'canvas',
+        canvasTool: 'select',
+        geometryPickSession: {
+          mode: 'edit',
+          targetKind,
+          itemId,
+          nodeId,
+          portName,
+          variadic,
+          allowedKinds,
+          label: displayLabel,
+          selectedIds: currentIds,
+          initialIds: currentIds,
+          multiSelect: kind === 'ref.rebarGroups',
+          returnToGraph: state.view === 'graph',
+        },
+      });
+    },
+    pickGeometryTargetOnCanvas: (targetItemId, options) => {
+      const state = get();
+      const session = state.geometryPickSession;
+      if (!session) return;
+
+      if (session.mode === 'edit') {
+        const candidates = getCandidateGeometryItems(
+          state.items,
+          session.itemId,
+          session.allowedKinds,
+        );
+        const picked = candidates.find((c) => c.id === targetItemId);
+        if (!picked) {
+          get().showToast(
+            session.allowedKinds.length === 1 && session.allowedKinds[0] === 'rebar'
+              ? '该对象不可作为引用钢筋（仅支持排在当前钢筋之前的前序钢筋组）'
+              : session.allowedKinds.length === 1 && session.allowedKinds[0] === 'guide'
+                ? '请选择图上的辅助线 / 参考线'
+                : '该对象不可作为此处的目标几何（钢筋目标须排在当前钢筋之前）',
+          );
+          return;
+        }
+        const useMulti = Boolean(session.variadic && (session.multiSelect || options?.toggle));
+        if (!useMulti) {
+          applyEditPickIds(session, [picked.id]);
+          set({
+            geometryPickSession: null,
+            ...(session.returnToGraph ? { view: 'graph' } : {}),
+          });
+          get().setNotice(`已选择「${picked.name}」`);
+          return;
+        }
+        const exists = session.selectedIds.includes(picked.id);
+        const nextIds = exists
+          ? session.selectedIds.filter((id) => id !== picked.id)
+          : [...session.selectedIds, picked.id];
+        set({
+          geometryPickSession: {
+            ...session,
+            selectedIds: nextIds,
+          },
+        });
+        if (nextIds.length) {
+          applyEditPickIds(session, nextIds);
+        }
+        return;
+      }
+
+      // mode === 'import'
+      const curSlot = session.slots[session.activeSlotIndex];
+      if (!curSlot) return;
+      const candidates = getCandidateGeometryItems(state.items, undefined, curSlot.allowedKinds);
+      const picked = candidates.find((c) => c.id === targetItemId);
+      if (!picked) {
+        get().showToast(
+          curSlot.allowedKinds.length === 1 && curSlot.allowedKinds[0] === 'rebar'
+            ? '此处需在图上选择钢筋组'
+            : curSlot.allowedKinds.length === 1 && curSlot.allowedKinds[0] === 'guide'
+              ? '此处需在图上选择参考线 / 辅助线'
+              : '该对象不可作为此处的目标几何',
+        );
+        return;
+      }
+      const slotMulti = Boolean(curSlot.variadic && (session.multiSelect || options?.toggle));
+      const nextSlotIds = slotMulti
+        ? curSlot.selectedIds.includes(picked.id)
+          ? curSlot.selectedIds.filter((id) => id !== picked.id)
+          : [...curSlot.selectedIds, picked.id]
+        : [picked.id];
+
+      const nextSlots = session.slots.map((slot, idx) =>
+        idx === session.activeSlotIndex ? { ...slot, selectedIds: nextSlotIds } : slot,
+      );
+
+      if (!slotMulti) {
+        let nextUnfilled = -1;
+        for (let i = session.activeSlotIndex + 1; i < nextSlots.length; i++) {
+          if (!nextSlots[i].selectedIds.length) {
+            nextUnfilled = i;
+            break;
+          }
+        }
+        if (nextUnfilled < 0) {
+          for (let i = 0; i < session.activeSlotIndex; i++) {
+            if (!nextSlots[i].selectedIds.length) {
+              nextUnfilled = i;
+              break;
+            }
+          }
+        }
+        if (nextUnfilled >= 0) {
+          set({
+            geometryPickSession: {
+              ...session,
+              slots: nextSlots,
+              activeSlotIndex: nextUnfilled,
+              multiSelect: nextSlots[nextUnfilled].defaultMulti,
+            },
+          });
+        } else {
+          finalizeImportRebarGroup(session.template, nextSlots);
+        }
+      } else {
+        set({
+          geometryPickSession: {
+            ...session,
+            slots: nextSlots,
+          },
+        });
+      }
+    },
+    selectAllGeometryPickTargets: () => {
+      const state = get();
+      const session = state.geometryPickSession;
+      if (!session) return;
+      if (session.mode === 'edit') {
+        if (!session.variadic) return;
+        const ids = getCandidateGeometryItems(state.items, session.itemId, session.allowedKinds).map(
+          (c) => c.id,
+        );
+        set({
+          geometryPickSession: { ...session, selectedIds: ids },
+        });
+        if (ids.length) applyEditPickIds(session, ids);
+        return;
+      }
+      const curSlot = session.slots[session.activeSlotIndex];
+      if (!curSlot || !curSlot.variadic) return;
+      const ids = getCandidateGeometryItems(state.items, undefined, curSlot.allowedKinds).map(
+        (c) => c.id,
+      );
+      const nextSlots = session.slots.map((slot, idx) =>
+        idx === session.activeSlotIndex ? { ...slot, selectedIds: ids } : slot,
+      );
+      set({
+        geometryPickSession: { ...session, slots: nextSlots },
+      });
+    },
+    setGeometryPickSlotIndex: (index) => {
+      const session = get().geometryPickSession;
+      if (!session || session.mode !== 'import') return;
+      if (index < 0 || index >= session.slots.length) return;
+      set({
+        geometryPickSession: {
+          ...session,
+          activeSlotIndex: index,
+          multiSelect: session.slots[index].defaultMulti,
+        },
+      });
+    },
+    setGeometryPickMultiSelect: (multi) => {
+      const session = get().geometryPickSession;
+      if (!session) return;
+      set({
+        geometryPickSession: {
+          ...session,
+          multiSelect: multi,
+        },
+      });
+    },
+    removeGeometryPickTarget: (slotIndex, targetId) => {
+      const session = get().geometryPickSession;
+      if (!session) return;
+      if (session.mode === 'edit') {
+        const nextIds = session.selectedIds.filter((id) => id !== targetId);
+        set({
+          geometryPickSession: {
+            ...session,
+            selectedIds: nextIds,
+          },
+        });
+        if (nextIds.length) {
+          applyEditPickIds(session, nextIds);
+        }
+        return;
+      }
+      const nextSlots = session.slots.map((slot, idx) =>
+        idx === slotIndex
+          ? { ...slot, selectedIds: slot.selectedIds.filter((id) => id !== targetId) }
+          : slot,
+      );
+      set({
+        geometryPickSession: {
+          ...session,
+          slots: nextSlots,
+        },
+      });
+    },
+    confirmGeometryPickStep: () => {
+      const session = get().geometryPickSession;
+      if (!session) return;
+      if (session.mode === 'edit') {
+        if (!session.selectedIds.length) {
+          get().showToast('请至少选择一个目标对象');
+          return;
+        }
+        applyEditPickIds(session, session.selectedIds);
+        set({
+          geometryPickSession: null,
+          ...(session.returnToGraph ? { view: 'graph' } : {}),
+        });
+        return;
+      }
+      const curSlot = session.slots[session.activeSlotIndex];
+      if (!curSlot?.selectedIds.length) {
+        get().showToast(`请先在图上点击选择「${curSlot?.label ?? '目标几何'}」`);
+        return;
+      }
+      const nextUnfilled = session.slots.findIndex((s) => !s.selectedIds.length);
+      if (nextUnfilled >= 0) {
+        set({
+          geometryPickSession: {
+            ...session,
+            activeSlotIndex: nextUnfilled,
+            multiSelect: session.slots[nextUnfilled].defaultMulti,
+          },
+        });
+        return;
+      }
+      finalizeImportRebarGroup(session.template, session.slots);
+    },
+    cancelGeometryPick: () => {
+      const session = get().geometryPickSession;
+      if (!session) return;
+      if (session.mode === 'edit') {
+        const same =
+          session.initialIds.length === session.selectedIds.length &&
+          session.initialIds.every((id, idx) => id === session.selectedIds[idx]);
+        if (!same) {
+          applyEditPickIds(session, session.initialIds);
+        }
+        set({
+          geometryPickSession: null,
+          ...(session.returnToGraph ? { view: 'graph' } : {}),
+        });
+        return;
+      }
+      set({ geometryPickSession: null });
+      get().setNotice('已取消导入钢筋大样');
+    },
     setView: (view) => {
       const state = get();
       if (view === 'graph') {
         if (state.appMode !== 'library') return;
         const active = state.items.find((i) => i.id === state.selectedItemId);
         if (!active || active.simpleContour || active.simpleRebar) return;
-        set({ view: 'graph', canvasTool: 'select' });
+        set({ view: 'graph', canvasTool: 'select', geometryPickSession: null });
       } else {
         set({ view: 'canvas' });
       }
@@ -1980,10 +2614,12 @@ export const useAppStore = create<AppState>((set, get) => {
         (item) =>
           item.id !== id &&
           item.graph.nodes.some((n) => {
-            if (!n.data.kind.startsWith('ref.')) return false;
-            if (n.data.props.targetItemId === id) return true;
-            const ids = n.data.props.targetItemIds;
-            return Array.isArray(ids) && ids.includes(id);
+            if (n.data.kind.startsWith('ref.')) {
+              if (n.data.props.targetItemId === id) return true;
+              const ids = n.data.props.targetItemIds;
+              if (Array.isArray(ids) && ids.includes(id)) return true;
+            }
+            return getAllDirectTargetItemIds(n, item.graph.edges).includes(id);
           }),
       );
       if (dependents.length) {
@@ -2157,62 +2793,53 @@ export const useAppStore = create<AppState>((set, get) => {
         ) {
           throw new Error('不是有效的钢筋大样文件');
         }
-        const existing = get().items;
-        const rebarCount = existing.filter((i) => i.kind === 'rebar').length;
-        const newId = `g_${uid().slice(0, 8)}`;
-        const baseName = String(parsed.name ?? '').trim() || `钢筋组 ${rebarCount + 1}`;
-        const usedNames = new Set(existing.map((i) => i.name));
-        let uniqueName = baseName;
-        let suffix = 2;
-        while (usedNames.has(uniqueName)) {
-          uniqueName = `${baseName} (${suffix++})`;
-        }
-
-        const bound = autoBindGraphRefs(parsed.graph, existing, newId);
-        const clonedNodes: GraphNode[] = bound.graph.nodes.map((n) => ({
-          ...n,
-          position: { x: Number(n.position?.x ?? 0), y: Number(n.position?.y ?? 0) },
-        }));
-        const clonedEdges: GraphEdge[] = bound.graph.edges.map((e) => ({
-          id: e.id,
-          source: e.source,
-          sourceHandle: e.sourceHandle,
-          target: e.target,
-          targetHandle: e.targetHandle,
-        }));
-
-        const inferredDiameter =
-          Number(parsed.diameter) > 0
-            ? Number(parsed.diameter)
-            : resolveItemDiameter({
-                id: newId,
-                kind: 'rebar',
-                name: uniqueName,
-                visible: true,
-                graph: { nodes: clonedNodes, edges: clonedEdges },
-              });
-        const newItem: Item = {
-          id: newId,
-          kind: 'rebar',
-          name: uniqueName,
-          color: parsed.color ?? REBAR_COLORS[rebarCount % REBAR_COLORS.length],
-          diameter: inferredDiameter,
-          visible: true,
-          graph: pruneGraph({ nodes: clonedNodes, edges: clonedEdges }),
-        };
-        const next = [...existing, newItem];
-        commit(next, newId);
-        set({
-          selectedItemId: newId,
-          selectedNodeId: null,
-          view: 'canvas',
-        });
-        get().setNotice(
-          bound.unboundCount > 0
-            ? `已导入钢筋「${uniqueName}」，有 ${bound.unboundCount} 处引用需在右侧属性栏重新选择`
-            : `已导入钢筋「${uniqueName}」`,
+        const state = get();
+        const existing = state.items;
+        const slots = findImportPickSlots(
+          parsed.graph.nodes,
+          parsed.graph.edges,
+          existing,
+          'rebar',
         );
-        return true;
+        if (slots.length > 0 && state.appMode !== 'library') {
+          const rebarCount = existing.filter((i) => i.kind === 'rebar').length;
+          const baseName = String(parsed.name ?? '').trim() || `钢筋组 ${rebarCount + 1}`;
+          const usedNames = new Set(existing.map((i) => i.name));
+          let uniqueName = baseName;
+          let suffix = 2;
+          while (usedNames.has(uniqueName)) {
+            uniqueName = `${baseName} (${suffix++})`;
+          }
+          set({
+            templatesOpen: false,
+            view: 'canvas',
+            canvasTool: 'select',
+            selectedSegmentNodeId: null,
+            geometryPickSession: {
+              mode: 'import',
+              template: parsed as RebarGroupExport,
+              uniqueName,
+              slots: slots.map((s) => ({
+                slotKind: s.slotKind,
+                nodeId: s.nodeId,
+                portName: s.portName,
+                variadic: s.variadic,
+                defaultMulti: s.defaultMulti,
+                allowedKinds: s.allowedKinds,
+                label: s.label,
+                hint: s.hint,
+                selectedIds: [],
+              })),
+              activeSlotIndex: 0,
+              multiSelect: slots[0].defaultMulti,
+            },
+          });
+          get().setNotice(
+            `导入「${uniqueName}」：请先在图上点击选择 ${slots.length} 处目标`,
+          );
+          return true;
+        }
+        return finalizeImportRebarGroup(parsed);
       } catch (e) {
         get().setNotice(`导入钢筋失败：${e instanceof Error ? e.message : String(e)}`);
         return false;
