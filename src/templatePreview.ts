@@ -151,6 +151,13 @@ export function extractExposedParams(nodes: GraphNode[]): TemplateParamSummary[]
         y: Number(props.y ?? 0),
         unit: String(props.unit ?? 'mm'),
       });
+    } else if (kind === 'param.boolean' && props.exposed !== false) {
+      out.push({
+        kind: 'boolean',
+        key: String(props.key ?? ''),
+        label: String(props.label ?? props.key ?? '开关'),
+        value: Boolean(props.value),
+      });
     }
   }
   return out;

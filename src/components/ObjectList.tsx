@@ -12,6 +12,7 @@ export function ObjectList() {
   const dirty = useAppStore((s) => s.dirty);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
   const selectItem = useAppStore((s) => s.selectItem);
+  const duplicateItem = useAppStore((s) => s.duplicateItem);
   const deleteItem = useAppStore((s) => s.deleteItem);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
   const reorderItems = useAppStore((s) => s.reorderItems);
@@ -53,16 +54,23 @@ export function ObjectList() {
   const groups = items.filter((i) => i.kind === 'rebar');
 
   const refCount = (item: Item) =>
-    items.filter((other) =>
-      other.graph.nodes.some((n) => {
-        if (n.data.kind.startsWith('ref.')) {
-          if (n.data.kind === 'ref.construction') return item.kind === 'construction';
-          if (n.data.props.targetItemId === item.id) return true;
-          const ids = n.data.props.targetItemIds;
-          if (Array.isArray(ids) && ids.includes(item.id)) return true;
-        }
-        return getAllDirectTargetItemIds(n, other.graph.edges).includes(item.id);
-      }),
+    items.filter(
+      (other) =>
+        (other.mirror &&
+          other.mirror.mode !== 'off' &&
+          ((other.mirror.axisKind === 'guide' && other.mirror.guideItemId === item.id) ||
+            ((other.mirror.axisKind === 'contourCenterX' ||
+              other.mirror.axisKind === 'contourCenterY') &&
+              item.kind === 'construction'))) ||
+        other.graph.nodes.some((n) => {
+          if (n.data.kind.startsWith('ref.')) {
+            if (n.data.kind === 'ref.construction') return item.kind === 'construction';
+            if (n.data.props.targetItemId === item.id) return true;
+            const ids = n.data.props.targetItemIds;
+            if (Array.isArray(ids) && ids.includes(item.id)) return true;
+          }
+          return getAllDirectTargetItemIds(n, other.graph.edges).includes(item.id);
+        }),
     ).length;
 
   const renderItem = (item: Item) => {
@@ -169,7 +177,13 @@ export function ObjectList() {
                   : '闭合外轮廓'
               : isGuide
                 ? guideMeta
-                : `Ø${resolveItemDiameter(item)} · ${count ?? 0} 根钢筋`}
+                : `Ø${resolveItemDiameter(item)} · ${count ?? 0} 根钢筋${
+                    item.mirror?.mode === 'pair'
+                      ? ' · 对称'
+                      : item.mirror?.mode === 'only'
+                        ? ' · 镜像'
+                        : ''
+                  }`}
             {referenced ? ` · 被引用 ${referenced}` : ''}
           </span>
         </span>
@@ -188,6 +202,19 @@ export function ObjectList() {
         >
           {item.visible ? '◉' : '○'}
         </button>
+        {isRebar || isGuide ? (
+          <button
+            type="button"
+            className="icon-button"
+            title={isGuide ? '复制辅助线 (Ctrl+D)' : '复制钢筋组 (Ctrl+D)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              duplicateItem(item.id);
+            }}
+          >
+            ⧉
+          </button>
+        ) : null}
         {isRebar || isGuide ? (
           <button
             className="icon-button danger"

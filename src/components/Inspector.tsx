@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GraphNode, GuideLineMode, Item, Vec2 } from '../model';
+import type { GraphNode, GuideLineMode, Item, ItemMirrorAxisKind, ItemMirrorMode, Vec2 } from '../model';
 import { resolveItemDiameter } from '../engine';
 import { bboxOfLoop, bboxOfRebars, chainLength } from '../geometry';
 import {
@@ -469,10 +469,12 @@ function SimpleRebarInspector({ item }: { item: Item }) {
 }
 
 function GuideLineInspector({ item }: { item: Item }) {
+  const appMode = useAppStore((s) => s.appMode);
   const items = useAppStore((s) => s.items);
   const results = useAppStore((s) => s.results);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
   const updateGuideLine = useAppStore((s) => s.updateGuideLine);
+  const duplicateItem = useAppStore((s) => s.duplicateItem);
 
   const data = item.guideLine!;
   const mode: GuideLineMode = data.mode ?? 'segment';
@@ -503,7 +505,7 @@ function GuideLineInspector({ item }: { item: Item }) {
   return (
     <div className="inspector">
       <div className="inspector-head">
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="inspector-eyebrow">{eyebrowText}</div>
           <input
             className="title-input"
@@ -511,6 +513,16 @@ function GuideLineInspector({ item }: { item: Item }) {
             onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
           />
         </div>
+        {appMode !== 'library' ? (
+          <button
+            type="button"
+            className="ghost-button compact-button"
+            onClick={() => duplicateItem(item.id)}
+            title="复制此辅助线 (Ctrl+D)"
+          >
+            ⧉ 复制
+          </button>
+        ) : null}
       </div>
 
       <div className="section">
@@ -780,11 +792,14 @@ function ItemInspector({ item }: { item: Item }) {
   const updateNodeValues = useAppStore((s) => s.updateNodeValues);
   const updateNodeDirectTargets = useAppStore((s) => s.updateNodeDirectTargets);
   const updateItemMeta = useAppStore((s) => s.updateItemMeta);
+  const updateItemMirror = useAppStore((s) => s.updateItemMirror);
+  const duplicateItem = useAppStore((s) => s.duplicateItem);
   const selectNode = useAppStore((s) => s.selectNode);
   const selectedSegmentNodeId = useAppStore((s) => s.selectedSegmentNodeId);
   const selectSegmentNode = useAppStore((s) => s.selectSegmentNode);
   const startEditGeometryPick = useAppStore((s) => s.startEditGeometryPick);
   const startEditRefPick = useAppStore((s) => s.startEditRefPick);
+  const startEditMirrorGuidePick = useAppStore((s) => s.startEditMirrorGuidePick);
   const geometryPickSession = useAppStore((s) => s.geometryPickSession);
   const evaluationMode = useAppStore((s) => s.evaluationMode);
   const dirty = useAppStore((s) => s.dirty);
@@ -801,7 +816,9 @@ function ItemInspector({ item }: { item: Item }) {
   const params = item.graph.nodes
     .filter(
       (n) =>
-        (n.data.kind === 'param.number' || n.data.kind === 'param.point') &&
+        (n.data.kind === 'param.number' ||
+          n.data.kind === 'param.point' ||
+          n.data.kind === 'param.boolean') &&
         n.data.props.exposed !== false,
     )
     .sort((a, b) => String(a.data.props.label).localeCompare(String(b.data.props.label)));
@@ -841,12 +858,23 @@ function ItemInspector({ item }: { item: Item }) {
     : rebars.length
       ? bboxOfRebars(rebars)
       : null;
+  const constructionItem = items.find((i) => i.kind === 'construction');
+  const contourOuter = constructionItem ? results[constructionItem.id]?.construction?.outer : undefined;
+  const contourBox = contourOuter ? bboxOfLoop(contourOuter) : null;
+  const mirrorMode: ItemMirrorMode = item.mirror?.mode ?? 'off';
+  const mirrorAxisKind: ItemMirrorAxisKind = item.mirror?.axisKind ?? 'contourCenterX';
+  const mirrorGuideId = String(item.mirror?.guideItemId ?? '');
+  const mirrorGuideValid = guideTargets.some((g) => g.id === mirrorGuideId);
+  const isPickingMirrorGuide =
+    geometryPickSession?.mode === 'edit' &&
+    geometryPickSession.targetKind === 'mirrorGuide' &&
+    geometryPickSession.itemId === item.id;
   const pending = Boolean(dirty[item.id]);
 
   return (
     <div className="inspector">
       <div className="inspector-head">
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="inspector-eyebrow">
             {isLibrary ? '钢筋大样（调试中）' : item.kind === 'construction' ? '构造线' : '钢筋组'}
             {pending ? <span className="badge pending">待运行</span> : null}
@@ -860,6 +888,16 @@ function ItemInspector({ item }: { item: Item }) {
             onChange={(e) => updateItemMeta(item.id, { name: e.target.value })}
           />
         </div>
+        {!isLibrary && item.kind === 'rebar' ? (
+          <button
+            type="button"
+            className="ghost-button compact-button"
+            onClick={() => duplicateItem(item.id)}
+            title="复制此钢筋组，保留全部参数与引用 (Ctrl+D)"
+          >
+            ⧉ 复制
+          </button>
+        ) : null}
       </div>
 
       {isLibrary && item.kind === 'rebar' ? (
@@ -981,11 +1019,185 @@ function ItemInspector({ item }: { item: Item }) {
         ) : null}
       </div>
 
+      {!isLibrary && item.kind === 'rebar' ? (
+        <div className="section">
+          <div className="section-title">
+            镜像
+            {mirrorMode !== 'off' ? (
+              <span className="mirror-status-tag">
+                {mirrorMode === 'pair' ? '对称成对' : '仅镜像'}
+              </span>
+            ) : null}
+          </div>
+          <div className="segmented mirror-mode-bar" role="group" aria-label="镜像模式">
+            {(
+              [
+                ['off', '关闭'],
+                ['pair', '对称成对'],
+                ['only', '仅镜像'],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                className={mirrorMode === m ? 'active' : ''}
+                onClick={() => updateItemMirror(item.id, m === 'off' ? null : { mode: m })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {mirrorMode !== 'off' ? (
+            <div className="mirror-config-body">
+              <div className="field">
+                <label>对称轴</label>
+                <select
+                  className="ref-select"
+                  value={mirrorAxisKind}
+                  onChange={(e) =>
+                    updateItemMirror(item.id, {
+                      axisKind: e.target.value as ItemMirrorAxisKind,
+                    })
+                  }
+                >
+                  <option value="contourCenterX">
+                    外轮廓竖直中心轴
+                    {contourBox
+                      ? ` (X = ${Math.round((contourBox.minX + contourBox.maxX) / 2)})`
+                      : ''}
+                  </option>
+                  <option value="contourCenterY">
+                    外轮廓水平中心轴
+                    {contourBox
+                      ? ` (Y = ${Math.round((contourBox.minY + contourBox.maxY) / 2)})`
+                      : ''}
+                  </option>
+                  <option value="guide">绑定辅助线（支持竖直/水平/斜线）</option>
+                  <option value="customX">自定义竖直轴 (X)</option>
+                  <option value="customY">自定义水平轴 (Y)</option>
+                </select>
+              </div>
+
+              {mirrorAxisKind === 'guide' ? (
+                <div className={`ref-card ${!mirrorGuideValid ? 'is-unbound' : ''}`}>
+                  <div className="ref-card-head">
+                    <span className="ref-card-label">目标辅助线</span>
+                    <button
+                      type="button"
+                      className={`ghost-button compact-button pick-canvas-btn ${
+                        isPickingMirrorGuide ? 'is-active' : ''
+                      }`}
+                      disabled={!guideTargets.length}
+                      onClick={() => startEditMirrorGuidePick(item.id)}
+                      title="直接在画布上点击一条辅助线作为对称轴"
+                    >
+                      {isPickingMirrorGuide ? '选取中…' : '图上选取'}
+                    </button>
+                  </div>
+                  <select
+                    className="ref-select"
+                    value={mirrorGuideValid ? mirrorGuideId : ''}
+                    onChange={(e) =>
+                      updateItemMirror(item.id, {
+                        axisKind: 'guide',
+                        guideItemId: e.target.value,
+                      })
+                    }
+                  >
+                    <option value="">
+                      {guideTargets.length ? '请选择辅助线' : '暂无辅助线（请在左侧添加）'}
+                    </option>
+                    {guideTargets.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {mirrorAxisKind === 'customX' || mirrorAxisKind === 'customY' ? (
+                <div>
+                  <div className="param-row">
+                    <div className="param-label">
+                      <span>{mirrorAxisKind === 'customX' ? '轴线位置 X' : '轴线高度 Y'}</span>
+                      <code>{mirrorAxisKind === 'customX' ? 'X' : 'Y'}</code>
+                    </div>
+                    <div className="param-value">
+                      <input
+                        type="number"
+                        step={10}
+                        value={Number(item.mirror?.axisValue ?? 0)}
+                        onChange={(e) =>
+                          updateItemMirror(item.id, {
+                            axisValue: Number(e.target.value),
+                          })
+                        }
+                      />
+                      <span>mm</span>
+                    </div>
+                  </div>
+                  {contourBox ? (
+                    <div className="quick-chip-row">
+                      <button
+                        type="button"
+                        className="ghost-button compact-button"
+                        onClick={() =>
+                          updateItemMirror(item.id, {
+                            axisValue: Math.round(
+                              mirrorAxisKind === 'customX'
+                                ? (contourBox.minX + contourBox.maxX) / 2
+                                : (contourBox.minY + contourBox.maxY) / 2,
+                            ),
+                          })
+                        }
+                      >
+                        外轮廓居中 (
+                        {Math.round(
+                          mirrorAxisKind === 'customX'
+                            ? (contourBox.minX + contourBox.maxX) / 2
+                            : (contourBox.minY + contourBox.maxY) / 2,
+                        )}
+                        )
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="muted">
+                {mirrorMode === 'pair'
+                  ? '保留原筋并联动生成镜像筋；修改参数、拖动控制点或移动对称轴时两侧同步更新。'
+                  : '仅输出镜像后的钢筋（翻转方向）；左右不对称时可先复制一份再开启此项独立调整。'}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="section">
         <div className="section-title">参数 {params.length ? `(${params.length})` : ''}</div>
         {params.length ? (
           params.map((node) =>
-            node.data.kind === 'param.point' ? (
+            node.data.kind === 'param.boolean' ? (
+              <div className="param-row" key={node.id}>
+                <div className="param-label">
+                  <span>{String(node.data.props.label ?? '开关')}</span>
+                  <code>{String(node.data.props.key ?? '')}</code>
+                </div>
+                <label className="param-value" style={{ cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(node.data.props.value)}
+                    onChange={(e) =>
+                      updateNodeProps(item.id, node.id, { value: e.target.checked })
+                    }
+                  />
+                  <span>{node.data.props.value ? '开' : '关'}</span>
+                </label>
+              </div>
+            ) : node.data.kind === 'param.point' ? (
               <div className="param-point-row" key={node.id}>
                 <div className="param-point-head">
                   <div className="param-label">
@@ -1077,7 +1289,7 @@ function ItemInspector({ item }: { item: Item }) {
                   onClick={() => selectSegmentNode(isSel ? null : seg.nodeId)}
                   title={seg.errorMessage ?? '点击选中该段落并在下方修改未连线参数'}
                 >
-                  <span className="seg-list-badge">S{seg.index}</span>
+                  <span className="seg-list-badge">{seg.badge}</span>
                   <span className="seg-list-main">
                     <span className="seg-list-name">{seg.displayLabel}</span>
                     {summary ? <span className="seg-list-summary">{summary}</span> : null}
@@ -1091,7 +1303,7 @@ function ItemInspector({ item }: { item: Item }) {
           {activeSegment && activeSegmentNode ? (
             <div className="seg-editor-box">
               <div className="seg-editor-head">
-                <span className="seg-list-badge">S{activeSegment.index}</span>
+                <span className="seg-list-badge">{activeSegment.badge}</span>
                 <span className="seg-editor-title">{activeSegment.displayLabel}</span>
                 {isLibrary ? (
                   <button
@@ -1886,6 +2098,89 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
         </div>
       ) : null}
 
+      {node.data.kind === 'param.boolean' ? (
+        <div className="section">
+          <div className="section-title">开关参数设置</div>
+          <div className="field">
+            <label>显示名</label>
+            <input
+              placeholder="例如：向右镜像、启用弯钩"
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>参数键</label>
+            <input value={String(node.data.props.key ?? '')} readOnly />
+          </div>
+          <div className="field row">
+            <label>当前开关状态（{node.data.props.value ? '开 / 真' : '关 / 假'}）</label>
+            <input
+              type="checkbox"
+              checked={Boolean(node.data.props.value)}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { value: e.target.checked })
+              }
+            />
+          </div>
+          <div className="field row">
+            <label>暴露到属性面板</label>
+            <input
+              type="checkbox"
+              checked={node.data.props.exposed !== false}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { exposed: e.target.checked })
+              }
+            />
+          </div>
+          <div className="muted">
+            可连入「条件选择」节点控制方向、角度或左右分支；暴露后在布筋属性面板可直接勾选切换。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'logic.compare' ? (
+        <div className="section">
+          <div className="section-title">条件比较设置</div>
+          <div className="field">
+            <label>比较方式</label>
+            <select
+              value={String(node.data.props.op ?? '>')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { op: e.target.value })}
+            >
+              <option value=">">A &gt; B（大于）</option>
+              <option value=">=">A ≥ B（大于等于）</option>
+              <option value="<">A &lt; B（小于）</option>
+              <option value="<=">A ≤ B（小于等于）</option>
+              <option value="==">A = B（等于）</option>
+              <option value="!=">A ≠ B（不等于）</option>
+            </select>
+          </div>
+          <div className="muted">
+            常用于比较坐标（例如控制点 X 与对称轴辅助线 X），自动判断钢筋位于左侧还是右侧并驱动「条件选择」。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind === 'logic.select' ? (
+        <div className="section">
+          <div className="section-title">条件选择设置</div>
+          <div className="field">
+            <label>分支值类型</label>
+            <select
+              value={String(node.data.props.mode ?? 'number')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { mode: e.target.value })}
+            >
+              <option value="number">数值分支（可在节点上直接填真值/假值）</option>
+              <option value="any">通用分支（可连接路径、钢筋、点、向量、几何）</option>
+            </select>
+          </div>
+          <div className="muted">
+            条件为真时输出「真 (是)」，为假时输出「假 (否)」。未选中的分支报错会被自动忽略，适合按左右方向切换起笔角度或整条路径分支（撞停不同底边/倒角斜边）。
+          </div>
+        </div>
+      ) : null}
+
       {node.data.kind === 'param.pass' ? (
         <div className="section">
           <div className="section-title">传递参数设置</div>
@@ -2223,6 +2518,34 @@ function NodeInspector({ item, node }: { item: Item; node: GraphNode }) {
           <div className="section-title">说明</div>
           <div className="muted">
             为单个几何体指定独立额外净距后接入「沿向量投影 / 直线段撞停 / 贴靠弯弧段」。也可按目标单独勾选「含目标筋半径」或「含保护层」。
+          </div>
+        </div>
+      ) : null}
+
+      {node.data.kind.startsWith('seg.') ? (
+        <div className="section">
+          <div className="section-title">段落编号与名称</div>
+          <div className="field">
+            <label>段落编号（自定义序号）</label>
+            <input
+              placeholder="留空按默认 S1、S2…（如 1、2、S1、L1）"
+              maxLength={12}
+              value={String(node.data.props.segmentCode ?? '')}
+              onChange={(e) =>
+                updateNodeProps(item.id, node.id, { segmentCode: e.target.value })
+              }
+            />
+          </div>
+          <div className="field">
+            <label>段落名称（可选）</label>
+            <input
+              placeholder={`留空按默认显示「${def.label}」`}
+              value={String(node.data.props.label ?? '')}
+              onChange={(e) => updateNodeProps(item.id, node.id, { label: e.target.value })}
+            />
+          </div>
+          <div className="muted">
+            布置钢筋时，画布端点标签与右侧段落列表会优先按自定义编号自然排序并显示；留空则按默认 S1、S2… 编号。
           </div>
         </div>
       ) : null}

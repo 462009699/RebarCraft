@@ -2,7 +2,8 @@ import type { Curve, GraphEdge, GraphNode } from './model';
 
 export type TemplateParamSummary =
   | { kind: 'number'; key: string; label: string; value: number; unit: string }
-  | { kind: 'point'; key: string; label: string; x: number; y: number; unit: string };
+  | { kind: 'point'; key: string; label: string; x: number; y: number; unit: string }
+  | { kind: 'boolean'; key: string; label: string; value: boolean };
 
 export interface TemplateRefSummary {
   kind: string;

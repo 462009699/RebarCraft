@@ -146,6 +146,22 @@ export interface GuideLineData {
   value?: number;
 }
 
+export type ItemMirrorMode = 'off' | 'pair' | 'only';
+
+export type ItemMirrorAxisKind =
+  | 'contourCenterX'
+  | 'contourCenterY'
+  | 'guide'
+  | 'customX'
+  | 'customY';
+
+export interface ItemMirrorConfig {
+  mode: ItemMirrorMode;
+  axisKind: ItemMirrorAxisKind;
+  guideItemId?: string;
+  axisValue?: number;
+}
+
 export interface Item {
   id: string;
   kind: 'construction' | 'guide' | 'rebar';
@@ -156,6 +172,7 @@ export interface Item {
   simpleContour?: PolygonContourData;
   simpleRebar?: PolylineRebarData;
   guideLine?: GuideLineData;
+  mirror?: ItemMirrorConfig;
   graph: {
     nodes: GraphNode[];
     edges: GraphEdge[];
@@ -179,6 +196,12 @@ export interface ItemResult {
   construction?: Construction;
   guideLine?: LineCurve;
   rebars?: Rebar[];
+  /** 解析后的布局镜像对称轴（仅在开启镜像时存在） */
+  mirrorAxis?: LineCurve;
+  /** 存在条件分支节点时，实际命中的活跃节点 ID 集合 */
+  activeNodeIds?: string[];
+  /** 存在条件选择节点时，每个节点命中的输入端口（whenTrue / whenFalse） */
+  takenBranches?: Record<string, 'whenTrue' | 'whenFalse'>;
   nodeOutputs?: Record<string, Record<string, any>>;
   issues: Issue[];
   valid: boolean;

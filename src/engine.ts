@@ -7,9 +7,12 @@ import {
   type GraphEdge,
   type GraphNode,
   type Item,
+  type ItemMirrorConfig,
   type ItemResult,
   type Issue,
+  type LineCurve,
   type Loop,
+  type PortDef,
   type Rebar,
   type Severity,
 } from './model';
@@ -23,6 +26,7 @@ import {
   isLoopClosed,
   loopArea,
   loopSelfIntersects,
+  mirrorChain,
   normalizeLoop,
   pointInLoop,
   sameChain,
@@ -32,6 +36,8 @@ import {
 interface GraphEvalResult {
   outputsByNode: Record<string, Record<string, any>>;
   outputNodeId?: string;
+  activeNodeIds?: string[];
+  takenBranches?: Record<string, 'whenTrue' | 'whenFalse'>;
   issues: Issue[];
 }
 
@@ -65,49 +71,71 @@ function topoSort(nodes: GraphNode[], edges: GraphEdge[]): { order: GraphNode[];
   return { order, cyclic: order.length !== nodes.length };
 }
 
-function resolveInputs(
+function resolveSinglePort(
   node: GraphNode,
-  nodes: GraphNode[],
+  port: PortDef,
   edges: GraphEdge[],
   outputs: Record<string, Record<string, any>>,
   ctx: EvalContext,
+): any {
+  const incoming = edges.filter(
+    (e) => e.target === node.id && e.targetHandle === port.name,
+  );
+  if (incoming.length) {
+    if (port.variadic) {
+      return incoming.map((e) => {
+        const v = outputs[e.source]?.[e.sourceHandle ?? ''];
+        if (v === undefined) throw new NodeError('UPSTREAM', `输入“${port.label}”的上游节点无输出`);
+        return v;
+      });
+    }
+    const e = incoming[0];
+    const v = outputs[e.source]?.[e.sourceHandle ?? ''];
+    if (v === undefined) throw new NodeError('UPSTREAM', `输入“${port.label}”的上游节点无输出`);
+    return v;
+  }
+  if (port.type === 'geometry') {
+    return resolveDirectGeometryInputs(node, port, ctx);
+  }
+  let value = node.data.values?.[port.name];
+  if (value === undefined) value = port.default;
+  if (port.variadic) {
+    if (value === undefined) return [];
+    return Array.isArray(value) ? value : [value];
+  }
+  if (value === undefined) throw new Error(`缺少输入：${port.label}`);
+  return value;
+}
+
+function resolveInputs(
+  node: GraphNode,
+  _nodes: GraphNode[],
+  edges: GraphEdge[],
+  outputs: Record<string, Record<string, any>>,
+  ctx: EvalContext,
+  onTakenBranch?: (nodeId: string, branch: 'whenTrue' | 'whenFalse') => void,
 ): Record<string, any> {
   const def = getNodeDef(node.data.kind);
   if (!def) throw new Error(`未知节点类型：${node.data.kind}`);
+  const ports = getNodeInputs(def, node);
+
+  if (node.data.kind === 'logic.select') {
+    const condPort = ports.find((p) => p.name === 'cond');
+    const cond = condPort
+      ? Boolean(resolveSinglePort(node, condPort, edges, outputs, ctx))
+      : Boolean(node.data.values?.cond ?? false);
+    const chosenName: 'whenTrue' | 'whenFalse' = cond ? 'whenTrue' : 'whenFalse';
+    onTakenBranch?.(node.id, chosenName);
+    const chosenPort = ports.find((p) => p.name === chosenName);
+    const chosenVal = chosenPort
+      ? resolveSinglePort(node, chosenPort, edges, outputs, ctx)
+      : undefined;
+    return { cond, [chosenName]: chosenVal };
+  }
+
   const inputs: Record<string, any> = {};
-  for (const port of getNodeInputs(def, node)) {
-    const incoming = edges.filter(
-      (e) => e.target === node.id && e.targetHandle === port.name,
-    );
-    if (incoming.length) {
-      if (port.variadic) {
-        const values = incoming.map((e) => {
-          const v = outputs[e.source]?.[e.sourceHandle ?? ''];
-          if (v === undefined) throw new NodeError('UPSTREAM', `输入“${port.label}”的上游节点无输出`);
-          return v;
-        });
-        inputs[port.name] = values;
-      } else {
-        const e = incoming[0];
-        const v = outputs[e.source]?.[e.sourceHandle ?? ''];
-        if (v === undefined) throw new NodeError('UPSTREAM', `输入“${port.label}”的上游节点无输出`);
-        inputs[port.name] = v;
-      }
-      continue;
-    }
-    if (port.type === 'geometry') {
-      inputs[port.name] = resolveDirectGeometryInputs(node, port, ctx);
-      continue;
-    }
-    let value = node.data.values?.[port.name];
-    if (value === undefined) value = port.default;
-    if (port.variadic) {
-      if (value === undefined) inputs[port.name] = [];
-      else inputs[port.name] = Array.isArray(value) ? value : [value];
-    } else {
-      if (value === undefined) throw new Error(`缺少输入：${port.label}`);
-      inputs[port.name] = value;
-    }
+  for (const port of ports) {
+    inputs[port.name] = resolveSinglePort(node, port, edges, outputs, ctx);
   }
   return inputs;
 }
@@ -194,25 +222,82 @@ function evaluateGraph(
   if (cyclic) add('error', 'G02', '节点图存在循环', undefined);
 
   const outputsByNode: Record<string, Record<string, any>> = {};
+  const takenBranch = new Map<string, 'whenTrue' | 'whenFalse'>();
+  const bufferedByNode = new Map<
+    string,
+    Array<{ severity: Severity; code: string; message: string; nodeId?: string }>
+  >();
+  const pushBuffered = (
+    ownerNodeId: string,
+    severity: Severity,
+    code: string,
+    message: string,
+    nodeId?: string,
+  ) => {
+    const list = bufferedByNode.get(ownerNodeId);
+    if (list) list.push({ severity, code, message, nodeId });
+    else bufferedByNode.set(ownerNodeId, [{ severity, code, message, nodeId }]);
+  };
+
   for (const node of order) {
     const def = getNodeDef(node.data.kind);
     if (!def) {
-      add('error', 'G03', `未知节点类型：${node.data.kind}`, node.id);
+      pushBuffered(node.id, 'error', 'G03', `未知节点类型：${node.data.kind}`, node.id);
       continue;
     }
+    const nodeCtx: EvalContext = {
+      ...ctx,
+      issue: (sev, code, msg, nId) => pushBuffered(node.id, sev, code, msg, nId ?? node.id),
+    };
     try {
-      const inputs = resolveInputs(node, nodes, edges, outputsByNode, ctx);
-      outputsByNode[node.id] = def.evaluate(inputs, node, ctx);
+      const inputs = resolveInputs(node, nodes, edges, outputsByNode, nodeCtx, (nid, branch) =>
+        takenBranch.set(nid, branch),
+      );
+      outputsByNode[node.id] = def.evaluate(inputs, node, nodeCtx);
     } catch (e) {
       const code = e instanceof NodeError ? e.code : 'NODE';
       const message = e instanceof Error ? e.message : String(e);
-      add('error', code, message, node.id);
+      pushBuffered(node.id, 'error', code, message, node.id);
+    }
+  }
+
+  let takenActive: Set<string> | undefined;
+  if (takenBranch.size > 0) {
+    takenActive = new Set<string>();
+    const backStack = [outputNode.id];
+    while (backStack.length) {
+      const id = backStack.pop()!;
+      if (takenActive.has(id)) continue;
+      takenActive.add(id);
+      const branch = takenBranch.get(id);
+      for (const e of activeEdges) {
+        if (e.target !== id) continue;
+        if (branch && e.targetHandle !== 'cond' && e.targetHandle !== branch) continue;
+        backStack.push(e.source);
+      }
+    }
+  }
+
+  for (const node of order) {
+    if (takenActive && !takenActive.has(node.id)) continue;
+    const nodeMsgs = bufferedByNode.get(node.id);
+    if (!nodeMsgs) continue;
+    for (const m of nodeMsgs) {
+      add(m.severity, m.code, m.message, m.nodeId);
     }
   }
 
   evalDisconnectedPreview(outputsByNode, active);
 
-  return { outputsByNode, outputNodeId: outputNode.id, issues };
+  return {
+    outputsByNode,
+    outputNodeId: outputNode.id,
+    ...(takenActive ? { activeNodeIds: Array.from(takenActive) } : {}),
+    ...(takenBranch.size > 0
+      ? { takenBranches: Object.fromEntries(takenBranch.entries()) }
+      : {}),
+    issues,
+  };
 }
 
 function validateConstruction(
@@ -284,6 +369,88 @@ export function resolveItemDiameter(item: Item): number {
     if (Number.isFinite(d) && d > 0) return d;
   }
   return 16;
+}
+
+function resolveItemMirrorAxis(
+  mirror: ItemMirrorConfig,
+  items: Item[],
+  results: Record<string, ItemResult>,
+  construction: Construction | undefined,
+  add: (severity: Severity, code: string, message: string) => void,
+): LineCurve | undefined {
+  const box = construction?.outer ? bboxOfLoop(construction.outer) : null;
+  if (mirror.axisKind === 'contourCenterX') {
+    if (!box) {
+      add('error', 'M01', '无法计算外轮廓竖直中心轴：外轮廓无效');
+      return undefined;
+    }
+    const x = (box.minX + box.maxX) / 2;
+    const margin = Math.max((box.maxY - box.minY) * 0.25, 400);
+    return {
+      kind: 'line',
+      p0: { x, y: box.minY - margin },
+      p1: { x, y: box.maxY + margin },
+    };
+  }
+  if (mirror.axisKind === 'contourCenterY') {
+    if (!box) {
+      add('error', 'M01', '无法计算外轮廓水平中心轴：外轮廓无效');
+      return undefined;
+    }
+    const y = (box.minY + box.maxY) / 2;
+    const margin = Math.max((box.maxX - box.minX) * 0.15, 400);
+    return {
+      kind: 'line',
+      p0: { x: box.minX - margin, y },
+      p1: { x: box.maxX + margin, y },
+    };
+  }
+  if (mirror.axisKind === 'guide') {
+    const guideId = String(mirror.guideItemId ?? '');
+    const guideItem = items.find((i) => i.id === guideId && i.kind === 'guide');
+    if (!guideItem) {
+      add('error', 'M02', '未选择镜像辅助线，请在右侧镜像设置中选择一条辅助线');
+      return undefined;
+    }
+    const gRes = results[guideItem.id];
+    const line = gRes?.guideLine;
+    if (!gRes?.valid || !line || dist(line.p0, line.p1) < 1e-6) {
+      add('error', 'M02', `镜像辅助线「${guideItem.name}」无效`);
+      return undefined;
+    }
+    return line;
+  }
+  if (mirror.axisKind === 'customX') {
+    const x = Number(mirror.axisValue ?? 0);
+    if (!Number.isFinite(x)) {
+      add('error', 'M01', '自定义镜像轴 X 坐标无效');
+      return undefined;
+    }
+    const minY = box ? box.minY : 0;
+    const maxY = box ? box.maxY : 2400;
+    const margin = Math.max((maxY - minY) * 0.25, 400);
+    return {
+      kind: 'line',
+      p0: { x, y: minY - margin },
+      p1: { x, y: maxY + margin },
+    };
+  }
+  if (mirror.axisKind === 'customY') {
+    const y = Number(mirror.axisValue ?? 0);
+    if (!Number.isFinite(y)) {
+      add('error', 'M01', '自定义镜像轴 Y 坐标无效');
+      return undefined;
+    }
+    const minX = box ? box.minX : 0;
+    const maxX = box ? box.maxX : 12000;
+    const margin = Math.max((maxX - minX) * 0.15, 400);
+    return {
+      kind: 'line',
+      p0: { x: minX - margin, y },
+      p1: { x: maxX + margin, y },
+    };
+  }
+  return undefined;
 }
 
 function evaluateItem(
@@ -500,7 +667,32 @@ function evaluateItem(
     };
   }
 
-  const rebars = outputs?.result as Rebar[] | undefined;
+  const rawRebars = outputs?.result as Rebar[] | undefined;
+  let rebars = rawRebars;
+  let mirrorAxis: LineCurve | undefined;
+  if (rawRebars && item.mirror && item.mirror.mode !== 'off') {
+    mirrorAxis = resolveItemMirrorAxis(item.mirror, items, results, construction, add);
+    if (mirrorAxis) {
+      try {
+        const axis = mirrorAxis;
+        const mirrored: Rebar[] = rawRebars.map((r, i) => ({
+          ...r,
+          id: `${r.id}:mirror`,
+          chain: mirrorChain(r.chain, axis.p0, axis.p1),
+          index: i,
+        }));
+        rebars =
+          item.mirror.mode === 'pair'
+            ? [
+                ...rawRebars,
+                ...mirrored.map((r, i) => ({ ...r, index: rawRebars.length + i })),
+              ]
+            : mirrored;
+      } catch (e) {
+        add('error', 'M03', `镜像计算失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
   if (rebars) {
     validateRebars(rebars, construction, add);
   }
@@ -508,6 +700,9 @@ function evaluateItem(
   return {
     itemId: item.id,
     rebars,
+    ...(mirrorAxis ? { mirrorAxis } : {}),
+    ...(graphResult.activeNodeIds ? { activeNodeIds: graphResult.activeNodeIds } : {}),
+    ...(graphResult.takenBranches ? { takenBranches: graphResult.takenBranches } : {}),
     nodeOutputs: graphResult.outputsByNode,
     issues,
     valid: Boolean(rebars) && !hasError,

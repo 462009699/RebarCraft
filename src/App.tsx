@@ -55,6 +55,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const isEditableTarget = (el: Element | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      return (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable
+      );
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         const state = useAppStore.getState();
@@ -64,6 +73,19 @@ export default function App() {
         ) {
           e.preventDefault();
           state.runAll();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
+        if (isEditableTarget(document.activeElement)) return;
+        const state = useAppStore.getState();
+        const inLayoutEditor =
+          state.appMode === 'free' || (state.appMode === 'capbeam' && Boolean(state.capBeamEditing));
+        if (!inLayoutEditor || state.geometryPickSession || state.templatesOpen) return;
+        const active = state.items.find((i) => i.id === state.selectedItemId);
+        if (active && (active.kind === 'rebar' || active.kind === 'guide')) {
+          e.preventDefault();
+          state.duplicateItem(active.id);
         }
       }
     };

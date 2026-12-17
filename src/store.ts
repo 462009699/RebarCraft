@@ -10,15 +10,26 @@ import {
   getNodeInputs,
 } from './nodes';
 import {
-  describeSegmentNodeLabel,
   findImportPickSlots,
+  formatSegmentNodeWithCode,
   getAllDirectTargetItemIds,
   getCandidateGeometryItems,
   getDirectTargetIds,
   type AllowedTargetKind,
   type ImportPickSlotKind,
 } from './directTargets';
-import type { Construction, GraphEdge, GraphNode, GuideLineData, GuideLineMode, Item, ItemResult, Vec2 } from './model';
+import type {
+  Construction,
+  GraphEdge,
+  GraphNode,
+  GuideLineData,
+  GuideLineMode,
+  Item,
+  ItemMirrorAxisKind,
+  ItemMirrorConfig,
+  ItemResult,
+  Vec2,
+} from './model';
 import defaultProject from './defaultProject.json';
 import {
   deleteTemplate,
@@ -92,7 +103,7 @@ export type GeometryPickSession =
     }
   | {
       mode: 'edit';
-      targetKind: ImportPickSlotKind;
+      targetKind: ImportPickSlotKind | 'mirrorGuide';
       itemId: string;
       nodeId: string;
       portName: string;
@@ -241,6 +252,7 @@ export interface AppState {
   ) => void;
   startEditGeometryPick: (itemId: string, nodeId: string, portName: string) => void;
   startEditRefPick: (itemId: string, nodeId: string) => void;
+  startEditMirrorGuidePick: (itemId: string) => void;
   pickGeometryTargetOnCanvas: (targetItemId: string, options?: { toggle?: boolean }) => void;
   selectAllGeometryPickTargets: () => void;
   setGeometryPickSlotIndex: (index: number) => void;
@@ -283,12 +295,14 @@ export interface AppState {
   pasteClipboard: (itemId: string, offset?: { x: number; y: number }) => string | null;
 
   addRebarGroup: () => void;
+  duplicateItem: (id: string) => void;
   deleteItem: (id: string) => void;
   reorderItems: (dragId: string, targetId: string, place: 'before' | 'after') => void;
   updateItemMeta: (
     id: string,
     patch: Partial<Pick<Item, 'name' | 'color' | 'visible' | 'diameter'>>,
   ) => void;
+  updateItemMirror: (itemId: string, patch: Partial<ItemMirrorConfig> | null) => void;
 
   resetSample: () => void;
   importState: (raw: unknown) => boolean;
@@ -379,6 +393,18 @@ function cleanItems(items: Item[]): Item[] {
             p1: { x: Number(item.guideLine.p1.x), y: Number(item.guideLine.p1.y) },
             ...(Number.isFinite(item.guideLine.value)
               ? { value: Number(item.guideLine.value) }
+              : {}),
+          },
+        }
+      : {}),
+    ...(item.mirror && item.mirror.mode !== 'off'
+      ? {
+          mirror: {
+            mode: item.mirror.mode,
+            axisKind: item.mirror.axisKind,
+            ...(item.mirror.guideItemId ? { guideItemId: String(item.mirror.guideItemId) } : {}),
+            ...(Number.isFinite(item.mirror.axisValue)
+              ? { axisValue: Number(item.mirror.axisValue) }
               : {}),
           },
         }
@@ -811,7 +837,17 @@ function clearInvalidRefs(items: Item[]): Item[] {
       itemChanged = true;
       return { ...node, data: { ...node.data, props } };
     });
-    return itemChanged ? { ...item, graph: { ...item.graph, nodes } } : item;
+    let nextMirror = item.mirror;
+    if (nextMirror?.axisKind === 'guide' && nextMirror.guideItemId) {
+      const validGuide = items.some((i) => i.id === nextMirror!.guideItemId && i.kind === 'guide');
+      if (!validGuide) {
+        nextMirror = { ...nextMirror, guideItemId: '' };
+        itemChanged = true;
+      }
+    }
+    return itemChanged
+      ? { ...item, ...(nextMirror ? { mirror: nextMirror } : {}), graph: { ...item.graph, nodes } }
+      : item;
   });
 }
 
@@ -842,6 +878,17 @@ function computeDirty(
           return ids;
         })
         .filter(Boolean);
+      if (item.mirror && item.mirror.mode !== 'off') {
+        if (item.mirror.axisKind === 'guide' && item.mirror.guideItemId) {
+          targets.push(item.mirror.guideItemId);
+        } else if (
+          (item.mirror.axisKind === 'contourCenterX' ||
+            item.mirror.axisKind === 'contourCenterY') &&
+          constructionId
+        ) {
+          targets.push(constructionId);
+        }
+      }
       if (targets.some((t) => dirty[t])) {
         dirty[item.id] = true;
         changed = true;
@@ -903,6 +950,17 @@ function newNode(
     props.y = 0;
     props.unit = 'mm';
     props.step = 1;
+    props.exposed = true;
+  }
+
+  if (kind === 'param.boolean') {
+    const current = items.find((i) => i.id === itemId);
+    const count = current
+      ? current.graph.nodes.filter((n) => n.data.kind === 'param.boolean').length
+      : 0;
+    props.key = `B${count + 1}_${uid().slice(0, 4)}`;
+    props.label = `开关 ${count + 1}`;
+    props.value = false;
     props.exposed = true;
   }
 
@@ -1222,6 +1280,11 @@ export const useAppStore = create<AppState>((set, get) => {
     } else if (session.targetKind === 'refRebarGroups') {
       get().updateNodeProps(session.itemId, session.nodeId, {
         targetItemIds: ids,
+      });
+    } else if (session.targetKind === 'mirrorGuide') {
+      get().updateItemMirror(session.itemId, {
+        axisKind: 'guide',
+        guideItemId: ids[0] ?? '',
       });
     }
   };
@@ -1558,14 +1621,55 @@ export const useAppStore = create<AppState>((set, get) => {
       const src = sourceList.find((e) => e.id === id);
       if (!src) return;
       const newId = `${kind === 'skeleton' ? 'sk' : 'st'}_${uid().slice(0, 8)}`;
-      const clonedGroups: Item[] = cleanItems(src.rebarGroups).map((g) => {
-        const gid = `g_${uid().slice(0, 8)}`;
+      const cleanedSrcGroups = cleanItems(src.rebarGroups);
+      const idMap = new Map<string, string>();
+      for (const g of cleanedSrcGroups) {
+        idMap.set(
+          g.id,
+          g.kind === 'guide' ? `guide_${uid().slice(0, 8)}` : `g_${uid().slice(0, 8)}`,
+        );
+      }
+      const remapId = (oldId: string) => idMap.get(oldId) ?? oldId;
+      const clonedGroups: Item[] = cleanedSrcGroups.map((g) => {
+        const gid = idMap.get(g.id)!;
         return {
           ...g,
           id: gid,
+          ...(g.mirror
+            ? {
+                mirror: {
+                  ...g.mirror,
+                  ...(g.mirror.guideItemId
+                    ? { guideItemId: remapId(g.mirror.guideItemId) }
+                    : {}),
+                },
+              }
+            : {}),
           graph: {
             ...g.graph,
-            nodes: g.graph.nodes.map((n) => ({ ...n, data: { ...n.data, itemId: gid } })),
+            nodes: g.graph.nodes.map((n) => {
+              const nextProps: Record<string, any> = { ...n.data.props };
+              if (typeof nextProps.targetItemId === 'string' && idMap.has(nextProps.targetItemId)) {
+                nextProps.targetItemId = remapId(nextProps.targetItemId);
+              }
+              if (Array.isArray(nextProps.targetItemIds)) {
+                nextProps.targetItemIds = nextProps.targetItemIds.map((tid: unknown) =>
+                  remapId(String(tid)),
+                );
+              }
+              if (nextProps.directTargets && typeof nextProps.directTargets === 'object') {
+                const remapped: Record<string, string[]> = {};
+                for (const [k, list] of Object.entries(
+                  nextProps.directTargets as Record<string, unknown>,
+                )) {
+                  remapped[k] = Array.isArray(list)
+                    ? list.map((tid) => remapId(String(tid)))
+                    : [];
+                }
+                nextProps.directTargets = remapped;
+              }
+              return { ...n, data: { ...n.data, props: nextProps, itemId: gid } };
+            }),
           },
         };
       });
@@ -1882,7 +1986,7 @@ export const useAppStore = create<AppState>((set, get) => {
           portName,
           variadic: Boolean(port.variadic),
           allowedKinds,
-          label: `${describeSegmentNodeLabel(node)} · ${port.label}`,
+          label: `${formatSegmentNodeWithCode(node)} · ${port.label}`,
           selectedIds: currentIds,
           initialIds: currentIds,
           multiSelect: false,
@@ -1959,6 +2063,41 @@ export const useAppStore = create<AppState>((set, get) => {
           initialIds: currentIds,
           multiSelect: kind === 'ref.rebarGroups',
           returnToGraph: state.view === 'graph',
+        },
+      });
+    },
+    startEditMirrorGuidePick: (itemId) => {
+      const state = get();
+      const item = state.items.find((i) => i.id === itemId && i.kind === 'rebar');
+      if (!item) return;
+      const guides = state.items.filter((i) => i.kind === 'guide');
+      if (!guides.length) {
+        get().showToast('当前图中没有可选的辅助线/参考线，请先在左侧添加辅助线');
+        return;
+      }
+      const curId =
+        item.mirror?.axisKind === 'guide' &&
+        item.mirror.guideItemId &&
+        guides.some((g) => g.id === item.mirror?.guideItemId)
+          ? item.mirror.guideItemId
+          : '';
+      const currentIds = curId ? [curId] : [];
+      set({
+        selectedItemId: itemId,
+        view: 'canvas',
+        canvasTool: 'select',
+        geometryPickSession: {
+          mode: 'edit',
+          targetKind: 'mirrorGuide',
+          itemId,
+          nodeId: '__mirror__',
+          portName: 'guideItemId',
+          variadic: false,
+          allowedKinds: ['guide'],
+          label: '镜像对称轴（辅助线）',
+          selectedIds: currentIds,
+          initialIds: currentIds,
+          multiSelect: false,
         },
       });
     },
@@ -2512,6 +2651,7 @@ export const useAppStore = create<AppState>((set, get) => {
             (n) =>
               n.data.kind === 'param.number' ||
               n.data.kind === 'param.point' ||
+              n.data.kind === 'param.boolean' ||
               n.data.kind === 'param.pass',
           )
           .map((n) => String(n.data.props.key ?? '')),
@@ -2524,6 +2664,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (
           (n.data.kind === 'param.number' ||
             n.data.kind === 'param.point' ||
+            n.data.kind === 'param.boolean' ||
             n.data.kind === 'param.pass') &&
           props.key
         ) {
@@ -2605,6 +2746,67 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
+    duplicateItem: (id) => {
+      const state = get();
+      const srcIdx = state.items.findIndex((i) => i.id === id);
+      if (srcIdx < 0) return;
+      const target = state.items[srcIdx];
+      if (target.kind === 'construction') return;
+      if (state.appMode === 'library' && !target.simpleRebar && target.kind !== 'guide') return;
+
+      const baseName = target.name.replace(/\s*\(\d+\)$/, '').trim() || target.name;
+      const usedNames = new Set(state.items.map((i) => i.name));
+      let uniqueName = baseName;
+      let suffix = 2;
+      while (usedNames.has(uniqueName)) {
+        uniqueName = `${baseName} (${suffix++})`;
+      }
+
+      const [cleaned] = cleanItems([target]);
+      const newId =
+        target.kind === 'guide'
+          ? `guide_${uid().slice(0, 8)}`
+          : target.simpleRebar
+            ? `test_${uid().slice(0, 8)}`
+            : `g_${uid().slice(0, 8)}`;
+
+      const clonedGraph = JSON.parse(JSON.stringify(cleaned.graph)) as {
+        nodes: GraphNode[];
+        edges: GraphEdge[];
+      };
+      const nextNodes: GraphNode[] = clonedGraph.nodes.map((n) => ({
+        ...n,
+        selected: false,
+        data: {
+          ...n.data,
+          itemId: newId,
+        },
+      }));
+
+      const clonedItem: Item = {
+        ...cleaned,
+        id: newId,
+        name: uniqueName,
+        visible: true,
+        graph: pruneGraph({ nodes: nextNodes, edges: clonedGraph.edges }),
+      };
+
+      const next = [
+        ...state.items.slice(0, srcIdx + 1),
+        clonedItem,
+        ...state.items.slice(srcIdx + 1),
+      ];
+      commit(next, newId);
+      set({
+        selectedItemId: newId,
+        selectedNodeId: null,
+        selectedSegmentNodeId: null,
+        geometryPickSession: null,
+        view: 'canvas',
+      });
+      get().setNotice(`已复制「${uniqueName}」`);
+    },
+
     deleteItem: (id) => {
       const state = get();
       const target = state.items.find((i) => i.id === id);
@@ -2613,14 +2815,18 @@ export const useAppStore = create<AppState>((set, get) => {
       const dependents = state.items.filter(
         (item) =>
           item.id !== id &&
-          item.graph.nodes.some((n) => {
-            if (n.data.kind.startsWith('ref.')) {
-              if (n.data.props.targetItemId === id) return true;
-              const ids = n.data.props.targetItemIds;
-              if (Array.isArray(ids) && ids.includes(id)) return true;
-            }
-            return getAllDirectTargetItemIds(n, item.graph.edges).includes(id);
-          }),
+          ((item.mirror &&
+            item.mirror.mode !== 'off' &&
+            item.mirror.axisKind === 'guide' &&
+            item.mirror.guideItemId === id) ||
+            item.graph.nodes.some((n) => {
+              if (n.data.kind.startsWith('ref.')) {
+                if (n.data.props.targetItemId === id) return true;
+                const ids = n.data.props.targetItemIds;
+                if (Array.isArray(ids) && ids.includes(id)) return true;
+              }
+              return getAllDirectTargetItemIds(n, item.graph.edges).includes(id);
+            })),
       );
       if (dependents.length) {
         const ok = window.confirm(
@@ -2707,6 +2913,71 @@ export const useAppStore = create<AppState>((set, get) => {
       } else {
         set({ items: nextItems, libraryDetailDirty: detailDirty });
       }
+    },
+
+    updateItemMirror: (itemId, patch) => {
+      const state = get();
+      const target = state.items.find(
+        (i) => i.id === itemId && i.kind === 'rebar' && !i.simpleRebar,
+      );
+      if (!target) return;
+
+      let nextMirror: ItemMirrorConfig | undefined;
+      if (patch === null || patch.mode === 'off') {
+        nextMirror = undefined;
+      } else {
+        const prev = target.mirror;
+        const mode = patch.mode ?? prev?.mode ?? 'pair';
+        const axisKind: ItemMirrorAxisKind =
+          patch.axisKind ?? prev?.axisKind ?? 'contourCenterX';
+        let guideItemId =
+          'guideItemId' in patch ? patch.guideItemId : prev?.guideItemId;
+        let axisValue =
+          'axisValue' in patch ? patch.axisValue : prev?.axisValue;
+
+        if (axisKind === 'guide' && !guideItemId) {
+          const guides = state.items.filter((i) => i.kind === 'guide');
+          const preferred =
+            [...guides].reverse().find((g) => g.guideLine?.mode === 'vertical') ??
+            guides[guides.length - 1];
+          guideItemId = preferred?.id ?? '';
+        }
+
+        if (
+          (axisKind === 'customX' || axisKind === 'customY') &&
+          !Number.isFinite(axisValue)
+        ) {
+          const cItem = state.items.find((i) => i.kind === 'construction');
+          const cOuter = cItem ? state.results[cItem.id]?.construction?.outer : undefined;
+          const box = cOuter ? bboxOfLoop(cOuter) : null;
+          axisValue = box
+            ? Math.round(
+                axisKind === 'customX'
+                  ? (box.minX + box.maxX) / 2
+                  : (box.minY + box.maxY) / 2,
+              )
+            : 0;
+        }
+
+        nextMirror = {
+          mode,
+          axisKind,
+          ...(axisKind === 'guide' ? { guideItemId: guideItemId ?? '' } : {}),
+          ...(axisKind === 'customX' || axisKind === 'customY'
+            ? { axisValue: Number.isFinite(axisValue) ? Number(axisValue) : 0 }
+            : {}),
+        };
+      }
+
+      const nextItems = state.items.map((item) => {
+        if (item.id !== itemId) return item;
+        if (!nextMirror) {
+          const { mirror: _removed, ...rest } = item;
+          return rest;
+        }
+        return { ...item, mirror: nextMirror };
+      });
+      commit(nextItems, itemId);
     },
 
     resetSample: () => {

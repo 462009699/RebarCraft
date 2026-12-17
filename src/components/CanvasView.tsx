@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Rebar, Vec2 } from '../model';
 import { bboxOfLoop, bboxOfPoints, bboxOfRebars } from '../geometry';
 import {
+  applyMirrorChainToPoint,
   extractEditableSegments,
   formatGeometryTargetShortTag,
   getCandidateGeometryItems,
   getDirectTargetIds,
+  getNodeMirrorChains,
+  invertMirrorChainToPoint,
   summarizeSegmentParams,
   type EditableSegmentInfo,
+  type MirrorAxisSegment,
 } from '../directTargets';
 import { evaluateImportPreview } from '../templatePreview';
 import { chainToScreenPath, loopToScreenPath, toScreen, toWorld, type View } from '../path';
@@ -124,6 +128,7 @@ export function CanvasView() {
     itemId: string;
     nodeId: string;
     step: number;
+    mirrorAxes: MirrorAxisSegment[];
     startClientX: number;
     startClientY: number;
     startX: number;
@@ -274,6 +279,7 @@ export function CanvasView() {
     if (!activeItem || activeItem.simpleContour || activeItem.simpleRebar || activeItem.guideLine) {
       return [];
     }
+    const activeResult = results[activeItem.id];
     const color = activeItem.kind === 'construction' ? '#60a5fa' : activeItem.color ?? '#38bdf8';
     const list: Array<{
       key: string;
@@ -285,26 +291,57 @@ export function CanvasView() {
       step: number;
       color: string;
       selected: boolean;
+      mirrorAxes: MirrorAxisSegment[];
     }> = [];
+    const activeNodeSet = activeResult?.activeNodeIds
+      ? new Set(activeResult.activeNodeIds)
+      : null;
     for (const node of activeItem.graph.nodes) {
       if (node.data.kind !== 'param.point' || node.data.props.exposed === false) continue;
-      const x = Number(node.data.props.x ?? 0);
-      const y = Number(node.data.props.y ?? 0);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      list.push({
-        key: `${activeItem.id}:${node.id}`,
-        itemId: activeItem.id,
-        nodeId: node.id,
-        label: String(node.data.props.label ?? '控制点'),
-        x,
-        y,
-        step: Number(node.data.props.step ?? 1),
-        color,
-        selected: true,
+      if (
+        activeNodeSet &&
+        !activeNodeSet.has(node.id) &&
+        activeItem.graph.edges.some((e) => e.source === node.id)
+      ) {
+        continue;
+      }
+      const rawX = Number(node.data.props.x ?? 0);
+      const rawY = Number(node.data.props.y ?? 0);
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
+      const chains =
+        activeItem.kind === 'rebar'
+          ? getNodeMirrorChains(activeItem, activeResult, node.id)
+          : [[]];
+      const baseLabel = String(node.data.props.label ?? '控制点');
+      const placed: Vec2[] = [];
+      chains.forEach((axes, copyIdx) => {
+        let pos: Vec2 = { x: rawX, y: rawY };
+        if (axes.length) {
+          try {
+            pos = applyMirrorChainToPoint(pos, axes);
+          } catch {
+            return;
+          }
+        }
+        // 避免对称轴上的控制点重复绘制两个完全重合的手柄
+        if (placed.some((p) => Math.hypot(p.x - pos.x, p.y - pos.y) < 1)) return;
+        placed.push(pos);
+        list.push({
+          key: copyIdx === 0 ? `${activeItem.id}:${node.id}` : `${activeItem.id}:${node.id}:m${copyIdx}`,
+          itemId: activeItem.id,
+          nodeId: node.id,
+          label: chains.length > 1 && axes.length > 0 ? `${baseLabel} (镜像)` : baseLabel,
+          x: pos.x,
+          y: pos.y,
+          step: Number(node.data.props.step ?? 1),
+          color,
+          selected: true,
+          mirrorAxes: axes,
+        });
       });
     }
     return list;
-  }, [items, selectedItemId]);
+  }, [items, results, selectedItemId]);
 
   const bbox = useMemo(() => {
     let box: Box | null = null;
@@ -479,11 +516,19 @@ export function CanvasView() {
 
     const dp = dragPointRef.current;
     if (dp && dp.pointerId === e.pointerId) {
-      const rawX = dp.startX + (e.clientX - dp.startClientX) / view.scale;
-      const rawY = dp.startY - (e.clientY - dp.startClientY) / view.scale;
+      const displayX = dp.startX + (e.clientX - dp.startClientX) / view.scale;
+      const displayY = dp.startY - (e.clientY - dp.startClientY) / view.scale;
+      let paramPos: Vec2 = { x: displayX, y: displayY };
+      if (dp.mirrorAxes.length) {
+        try {
+          paramPos = invertMirrorChainToPoint(paramPos, dp.mirrorAxes);
+        } catch {
+          // 轴线退化时直接按原坐标回写
+        }
+      }
       const snap = e.shiftKey ? 10 : dp.step > 0 ? dp.step : 1;
-      const nextX = snapCoord(rawX, snap);
-      const nextY = snapCoord(rawY, snap);
+      const nextX = snapCoord(paramPos.x, snap);
+      const nextY = snapCoord(paramPos.y, snap);
       if (nextX !== dp.lastX || nextY !== dp.lastY) {
         dp.lastX = nextX;
         dp.lastY = nextY;
@@ -749,28 +794,43 @@ export function CanvasView() {
     return selectedItem.graph.nodes.find((n) => n.id === activeSegment.nodeId);
   }, [selectedItem, activeSegment]);
 
-  // 合并屏幕位置重合的段落端点，避免多个端点重叠难以点选
+  // 合并屏幕位置重合的段落端点，避免多个端点重叠难以点选（同时支持对称镜像副本双侧点选）
   const segmentEndpointClusters = useMemo(() => {
     const clusters: Array<{
       key: string;
       point: Vec2;
       screen: Vec2;
-      segments: EditableSegmentInfo[];
+      segments: Array<{ seg: EditableSegmentInfo; tangent: Vec2 | null }>;
     }> = [];
-    for (const seg of editableSegments) {
-      if (!seg.endPoint) continue;
-      const sp = toScreen(seg.endPoint, view);
+    const pushEndpoint = (
+      seg: EditableSegmentInfo,
+      endPoint: Vec2 | null,
+      tangent: Vec2 | null,
+      suffix: string,
+    ) => {
+      if (!endPoint) return;
+      const sp = toScreen(endPoint, view);
       const found = clusters.find(
         (c) => Math.hypot(c.screen.x - sp.x, c.screen.y - sp.y) < 10,
       );
       if (found) {
-        found.segments.push(seg);
+        if (!found.segments.some((entry) => entry.seg.nodeId === seg.nodeId)) {
+          found.segments.push({ seg, tangent });
+        }
       } else {
         clusters.push({
-          key: seg.nodeId,
-          point: seg.endPoint,
+          key: `${seg.nodeId}${suffix}`,
+          point: endPoint,
           screen: sp,
-          segments: [seg],
+          segments: [{ seg, tangent }],
+        });
+      }
+    };
+    for (const seg of editableSegments) {
+      pushEndpoint(seg, seg.endPoint, seg.tangent, '');
+      if (seg.extraCopies?.length) {
+        seg.extraCopies.forEach((copy, idx) => {
+          pushEndpoint(seg, copy.endPoint, copy.tangent, `:m${idx}`);
         });
       }
     }
@@ -1398,6 +1458,60 @@ export function CanvasView() {
           );
         })}
 
+        {/* 当前选中钢筋组的镜像对称轴指示线 */}
+        {!isPickMode &&
+        selectedItem?.kind === 'rebar' &&
+        selectedItem.visible &&
+        selectedItem.mirror &&
+        selectedItem.mirror.mode !== 'off' &&
+        results[selectedItem.id]?.mirrorAxis
+          ? (() => {
+              const axis = results[selectedItem.id]!.mirrorAxis!;
+              const sp0 = toScreen(axis.p0, view);
+              const sp1 = toScreen(axis.p1, view);
+              const mx = (sp0.x + sp1.x) / 2;
+              const my = (sp0.y + sp1.y) / 2;
+              const isGuideAxis = selectedItem.mirror.axisKind === 'guide';
+              return (
+                <g className="mirror-axis-layer" pointerEvents="none">
+                  <line
+                    x1={sp0.x}
+                    y1={sp0.y}
+                    x2={sp1.x}
+                    y2={sp1.y}
+                    stroke="#38bdf8"
+                    strokeWidth={isGuideAxis ? 8 : 5}
+                    opacity={isGuideAxis ? 0.18 : 0.14}
+                    strokeLinecap="round"
+                  />
+                  {!isGuideAxis ? (
+                    <>
+                      <line
+                        x1={sp0.x}
+                        y1={sp0.y}
+                        x2={sp1.x}
+                        y2={sp1.y}
+                        stroke="#38bdf8"
+                        strokeWidth={1.6}
+                        strokeDasharray="10 4 2 4"
+                        strokeLinecap="round"
+                        opacity={0.9}
+                      />
+                      <text
+                        x={mx + 8}
+                        y={my - 8}
+                        className="control-point-label"
+                        fill="#38bdf8"
+                      >
+                        对称轴
+                      </text>
+                    </>
+                  ) : null}
+                </g>
+              );
+            })()
+          : null}
+
         {displayGroups.map((item) => {
           const res = results[item.id];
           const rebars = res?.rebars;
@@ -1511,77 +1625,94 @@ export function CanvasView() {
         {/* 钢筋段落交互层：可点选段落曲线与菱形端点编辑未连线参数 */}
         {!isPickMode && editableSegments.length && selectedItem ? (
           <g className="segment-edit-layer">
-            {/* 段落曲线点击命中与高亮 */}
-            {editableSegments.map((seg) => {
-              if (!seg.segmentCurves.length) return null;
-              const d = chainToScreenPath({ curves: seg.segmentCurves, closed: false }, view);
+            {/* 段落曲线点击命中与高亮（包含对称镜像副本） */}
+            {editableSegments.flatMap((seg) => {
+              const curveSets: Array<{ key: string; curves: typeof seg.segmentCurves }> = [];
+              if (seg.segmentCurves.length) {
+                curveSets.push({ key: `seg-curve-${seg.nodeId}`, curves: seg.segmentCurves });
+              }
+              if (seg.extraCopies?.length) {
+                seg.extraCopies.forEach((copy, idx) => {
+                  if (copy.segmentCurves.length) {
+                    curveSets.push({
+                      key: `seg-curve-${seg.nodeId}-m${idx}`,
+                      curves: copy.segmentCurves,
+                    });
+                  }
+                });
+              }
               const isSegActive = seg.nodeId === selectedSegmentNodeId;
               const isSegHovered = seg.nodeId === hoveredSegmentId;
               const dia = selectedItem.diameter ?? 16;
-              return (
-                <g key={`seg-curve-${seg.nodeId}`}>
-                  {isSegActive || isSegHovered ? (
-                    <>
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke={isSegActive ? '#f59e0b' : '#38bdf8'}
-                        strokeWidth={Math.max(8, dia * view.scale + 9)}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        opacity={isSegActive ? 0.34 : 0.24}
-                        pointerEvents="none"
-                      />
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke={isSegActive ? '#f59e0b' : '#38bdf8'}
-                        strokeWidth={Math.max(2.6, dia * view.scale + 1.2)}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        pointerEvents="none"
-                      />
-                    </>
-                  ) : null}
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="transparent"
-                    strokeWidth={Math.max(12, dia * view.scale + 8)}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    style={{ cursor: 'pointer' }}
-                    onPointerEnter={() => setHoveredSegmentId(seg.nodeId)}
-                    onPointerLeave={() =>
-                      setHoveredSegmentId((cur) => (cur === seg.nodeId ? null : cur))
-                    }
-                    onPointerDown={(e) => {
-                      if (e.button !== 0) return;
-                      e.stopPropagation();
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectSegmentNode(seg.nodeId);
-                    }}
-                  >
-                    <title>{`S${seg.index} ${seg.displayLabel} · 点击编辑段落参数`}</title>
-                  </path>
-                </g>
-              );
+              return curveSets.map(({ key, curves }) => {
+                const d = chainToScreenPath({ curves, closed: false }, view);
+                return (
+                  <g key={key}>
+                    {isSegActive || isSegHovered ? (
+                      <>
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={isSegActive ? '#f59e0b' : '#38bdf8'}
+                          strokeWidth={Math.max(8, dia * view.scale + 9)}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={isSegActive ? 0.34 : 0.24}
+                          pointerEvents="none"
+                        />
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={isSegActive ? '#f59e0b' : '#38bdf8'}
+                          strokeWidth={Math.max(2.6, dia * view.scale + 1.2)}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          pointerEvents="none"
+                        />
+                      </>
+                    ) : null}
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={Math.max(12, dia * view.scale + 8)}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      style={{ cursor: 'pointer' }}
+                      onPointerEnter={() => setHoveredSegmentId(seg.nodeId)}
+                      onPointerLeave={() =>
+                        setHoveredSegmentId((cur) => (cur === seg.nodeId ? null : cur))
+                      }
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.stopPropagation();
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectSegmentNode(seg.nodeId);
+                      }}
+                    >
+                      <title>{`${seg.badge} ${seg.displayLabel} · 点击编辑段落参数`}</title>
+                    </path>
+                  </g>
+                );
+              });
             })}
 
             {/* 段落端点菱形手柄 */}
             {segmentEndpointClusters.map((cluster) => {
               const activeInCluster = cluster.segments.find(
-                (s) => s.nodeId === selectedSegmentNodeId,
+                (entry) => entry.seg.nodeId === selectedSegmentNodeId,
               );
               const hoveredInCluster = cluster.segments.find(
-                (s) => s.nodeId === hoveredSegmentId,
+                (entry) => entry.seg.nodeId === hoveredSegmentId,
               );
-              const primary = activeInCluster ?? hoveredInCluster ?? cluster.segments[0];
+              const primaryEntry = activeInCluster ?? hoveredInCluster ?? cluster.segments[0];
+              const primary = primaryEntry.seg;
+              const primaryTangent = primaryEntry.tangent;
               const isActive = Boolean(activeInCluster);
               const isHovered = Boolean(hoveredInCluster);
-              const hasErr = cluster.segments.some((s) => s.hasError);
+              const hasErr = cluster.segments.some((entry) => entry.seg.hasError);
               const accent = hasErr ? '#ef4444' : isActive ? '#f59e0b' : '#0ea5e9';
               const overlapsControlPoint = controlPoints.some((cp) => {
                 const cpScreen = toScreen({ x: cp.x, y: cp.y }, view);
@@ -1604,7 +1735,7 @@ export function CanvasView() {
                   onPointerEnter={() => setHoveredSegmentId(primary.nodeId)}
                   onPointerLeave={() =>
                     setHoveredSegmentId((cur) =>
-                      cluster.segments.some((s) => s.nodeId === cur) ? null : cur,
+                      cluster.segments.some((entry) => entry.seg.nodeId === cur) ? null : cur,
                     )
                   }
                   onPointerDown={(e) => {
@@ -1615,9 +1746,9 @@ export function CanvasView() {
                     e.stopPropagation();
                     if (isActive && cluster.segments.length > 1) {
                       const curIdx = cluster.segments.findIndex(
-                        (s) => s.nodeId === selectedSegmentNodeId,
+                        (entry) => entry.seg.nodeId === selectedSegmentNodeId,
                       );
-                      const nextSeg = cluster.segments[(curIdx + 1) % cluster.segments.length];
+                      const nextSeg = cluster.segments[(curIdx + 1) % cluster.segments.length].seg;
                       selectSegmentNode(nextSeg.nodeId);
                     } else {
                       selectSegmentNode(primary.nodeId);
@@ -1639,11 +1770,11 @@ export function CanvasView() {
                   ) : null}
                   <circle r={14} fill="transparent" />
                   {/* 选中段落时在端点绘制前进切向小箭头 */}
-                  {isActive && primary.tangent
+                  {isActive && primaryTangent
                     ? (() => {
-                        const tl = Math.hypot(primary.tangent.x, primary.tangent.y) || 1;
-                        const dx = primary.tangent.x / tl;
-                        const dy = -primary.tangent.y / tl;
+                        const tl = Math.hypot(primaryTangent.x, primaryTangent.y) || 1;
+                        const dx = primaryTangent.x / tl;
+                        const dy = -primaryTangent.y / tl;
                         const len = 24;
                         const tx = dx * len;
                         const ty = dy * len;
@@ -1706,7 +1837,7 @@ export function CanvasView() {
                       fill={isActive ? '#f59e0b' : canvasColors.labelActive}
                       pointerEvents="none"
                     >
-                      {`S${primary.index} ${primary.displayLabel}${summary ? ` · ${summary}` : ''}`}
+                      {`${primary.badge} ${primary.displayLabel}${summary ? ` · ${summary}` : ''}`}
                     </text>
                   ) : (
                     <text
@@ -1717,11 +1848,11 @@ export function CanvasView() {
                       fontSize={10}
                       pointerEvents="none"
                     >
-                      S{primary.index}
+                      {primary.badge}
                     </text>
                   )}
                   <title>
-                    {`S${primary.index} ${primary.displayLabel}${summary ? ` (${summary})` : ''} · 点击编辑段落参数`}
+                    {`${primary.badge} ${primary.displayLabel}${summary ? ` (${summary})` : ''} · 点击编辑段落参数`}
                   </title>
                 </g>
               );
@@ -1870,12 +2001,13 @@ export function CanvasView() {
                   itemId: cp.itemId,
                   nodeId: cp.nodeId,
                   step: cp.step,
+                  mirrorAxes: cp.mirrorAxes,
                   startClientX: e.clientX,
                   startClientY: e.clientY,
                   startX: cp.x,
                   startY: cp.y,
-                  lastX: cp.x,
-                  lastY: cp.y,
+                  lastX: Number.NaN,
+                  lastY: Number.NaN,
                 };
                 setDraggingKey(cp.key);
               }}
@@ -2001,7 +2133,7 @@ export function CanvasView() {
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="seg-float-head">
-            <span className="seg-list-badge">S{activeSegment.index}</span>
+            <span className="seg-list-badge">{activeSegment.badge}</span>
             <span className="seg-float-title">{activeSegment.displayLabel}</span>
             {editableSegments.length > 1 ? (
               <div className="seg-float-nav">

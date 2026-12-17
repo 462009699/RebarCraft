@@ -296,11 +296,32 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
     </div>
   );
 
+  const isSegNode = data.kind.startsWith('seg.');
+  const segCode = isSegNode ? String(props.segmentCode ?? '') : '';
+  const customSegLabel = isSegNode ? String(props.label ?? '').trim() : '';
+
   return (
     <div className={`node-card category-${def.category} ${selected ? 'is-selected' : ''}`}>
       <div className="node-head">
         <span className="node-category">{def.category}</span>
-        <span className="node-title">{def.label}</span>
+        <span className="node-title" title={customSegLabel ? `${def.label} · ${customSegLabel}` : def.label}>
+          {customSegLabel || def.label}
+        </span>
+        {isSegNode ? (
+          <input
+            type="text"
+            className={`nodrag node-seg-code-input ${segCode.trim() ? 'has-code' : ''}`}
+            placeholder="编号"
+            title="自定义段落编号（布置钢筋时按此编号显示并排序，留空默认 S1、S2…）"
+            value={segCode}
+            maxLength={12}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onChange={(e) =>
+              updateNodeProps(data.itemId, id, { segmentCode: e.target.value })
+            }
+          />
+        ) : null}
         {error ? (
           <span className="node-error" title={error.message}>
             !
@@ -387,6 +408,26 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
         </div>
       ) : null}
 
+      {data.kind === 'param.boolean' ? (
+        <div className="node-extra">
+          <span className="node-extra-name">{String(props.label ?? '开关')}</span>
+          <label
+            className="nodrag"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(props.value)}
+              onChange={(e) =>
+                updateNodeProps(data.itemId, id, { value: e.target.checked })
+              }
+            />
+            <span className="node-unit">{props.value ? '开' : '关'}</span>
+          </label>
+        </div>
+      ) : null}
+
       {data.kind === 'math.arith' ? (
         <div className="node-extra">
           <select
@@ -448,6 +489,46 @@ export function NodeCard({ id, data, selected }: NodeProps<GraphNode>) {
                 +
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {data.kind === 'logic.compare' ? (
+        <div className="node-extra">
+          <select
+            className="nodrag node-select"
+            value={String(props.op ?? '>')}
+            onChange={(e) => updateNodeProps(data.itemId, id, { op: e.target.value })}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <option value=">">A &gt; B</option>
+            <option value=">=">A ≥ B</option>
+            <option value="<">A &lt; B</option>
+            <option value="<=">A ≤ B</option>
+            <option value="==">A = B</option>
+            <option value="!=">A ≠ B</option>
+          </select>
+          {typeof result?.nodeOutputs?.[id]?.result === 'boolean' ? (
+            <span className="node-unit">
+              {result.nodeOutputs[id].result ? '真' : '假'}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {data.kind === 'logic.select' ? (
+        <div className="node-extra node-extra-stack">
+          <div className="node-extra-row">
+            <span className="node-extra-label">类型</span>
+            <select
+              className="nodrag node-select"
+              value={String(props.mode ?? 'number')}
+              onChange={(e) => updateNodeProps(data.itemId, id, { mode: e.target.value })}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <option value="number">数值（可手填）</option>
+              <option value="any">通用（路径/钢筋/点）</option>
+            </select>
           </div>
         </div>
       ) : null}

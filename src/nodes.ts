@@ -295,6 +295,22 @@ const NODE_LIST: NodeDef[] = [
     }),
   },
   {
+    kind: 'param.boolean',
+    label: '开关参数',
+    category: '输入',
+    inputs: [],
+    outputs: [{ name: 'value', label: '开关', type: 'boolean' }],
+    defaultProps: {
+      key: '',
+      label: '开关',
+      value: false,
+      exposed: true,
+    },
+    evaluate: (_inputs, node) => ({
+      value: Boolean(node.data.props.value),
+    }),
+  },
+  {
     kind: 'param.pass',
     label: '传递参数',
     category: '输入',
@@ -352,6 +368,67 @@ const NODE_LIST: NodeDef[] = [
       }
       const expression = String(node.data.props?.expression ?? '');
       return { result: evaluateMathExpression(expression, vars) };
+    },
+  },
+  {
+    kind: 'logic.compare',
+    label: '条件比较',
+    category: '输入',
+    inputs: [
+      { name: 'a', label: 'A', type: 'number', default: 0 },
+      { name: 'b', label: 'B', type: 'number', default: 0 },
+    ],
+    outputs: [{ name: 'result', label: '条件', type: 'boolean' }],
+    defaultProps: { op: '>' },
+    evaluate: (inputs, node) => {
+      const a = numberInput(inputs, 'a', 'A');
+      const b = numberInput(inputs, 'b', 'B');
+      const op = String(node.data.props?.op ?? '>');
+      const tol = 1e-6;
+      let result = false;
+      if (op === '>') result = a > b + tol;
+      else if (op === '>=') result = a >= b - tol;
+      else if (op === '<') result = a < b - tol;
+      else if (op === '<=') result = a <= b + tol;
+      else if (op === '==') result = Math.abs(a - b) <= tol;
+      else if (op === '!=') result = Math.abs(a - b) > tol;
+      else throw new Error(`未知比较符：${op}`);
+      return { result };
+    },
+  },
+  {
+    kind: 'logic.select',
+    label: '条件选择',
+    category: '输入',
+    inputs: [
+      { name: 'cond', label: '条件', type: 'boolean', default: false },
+      { name: 'whenTrue', label: '真 (是)', type: 'number', default: 0 },
+      { name: 'whenFalse', label: '假 (否)', type: 'number', default: 0 },
+    ],
+    getInputs: (node) => {
+      const mode = String(node.data.props?.mode ?? 'number');
+      if (mode === 'any') {
+        return [
+          { name: 'cond', label: '条件', type: 'boolean', default: false },
+          { name: 'whenTrue', label: '真 (是)', type: 'any' },
+          { name: 'whenFalse', label: '假 (否)', type: 'any' },
+        ];
+      }
+      return [
+        { name: 'cond', label: '条件', type: 'boolean', default: false },
+        { name: 'whenTrue', label: '真 (是)', type: 'number', default: 0 },
+        { name: 'whenFalse', label: '假 (否)', type: 'number', default: 0 },
+      ];
+    },
+    outputs: [{ name: 'result', label: '结果', type: 'any' }],
+    defaultProps: { mode: 'number' },
+    evaluate: (inputs) => {
+      const cond = Boolean(inputs.cond);
+      const chosen = cond ? inputs.whenTrue : inputs.whenFalse;
+      if (chosen === undefined) {
+        throw new Error(cond ? '条件为真，但缺少「真 (是)」输入' : '条件为假，但缺少「假 (否)」输入');
+      }
+      return { result: chosen };
     },
   },
   {
@@ -1312,6 +1389,7 @@ const NODE_LIST: NodeDef[] = [
           chain: mirrorChain(r.chain, a, b),
           index: i,
         })),
+        _mirrorAxis: { p0: { x: a.x, y: a.y }, p1: { x: b.x, y: b.y } },
       };
     },
   },

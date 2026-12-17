@@ -152,7 +152,7 @@ export function GraphPreview({ item }: { item: Item }) {
     const points: Vec2[] = [];
 
     for (const [portName, val] of Object.entries(out)) {
-      if (!val) continue;
+      if (!val || portName.startsWith('_')) continue;
       if (isRebarPath(val)) {
         rebarPath = val;
         // 对比上游 path 输入，高亮本节点新增的曲线段落

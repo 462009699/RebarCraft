@@ -79,6 +79,13 @@ function extractMetaFields(graph: any) {
         y: Number(props.y ?? 0),
         unit: String(props.unit ?? 'mm'),
       });
+    } else if (kind === 'param.boolean' && props.exposed !== false) {
+      exposedParams.push({
+        kind: 'boolean',
+        key: String(props.key ?? ''),
+        label: String(props.label ?? props.key ?? '开关'),
+        value: Boolean(props.value),
+      });
     } else if (kind.startsWith('ref.')) {
       const customLabel = String(props.label ?? '').trim();
       let label = customLabel;

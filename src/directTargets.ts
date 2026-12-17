@@ -15,7 +15,7 @@ import {
   type Vec2,
 } from './model';
 import { getNodeDef, getNodeInputs } from './nodes';
-import { isRebarPath } from './geometry';
+import { isRebarPath, mirrorCurve, mirrorPoint } from './geometry';
 
 export type AllowedTargetKind = 'construction' | 'guide' | 'rebar';
 
@@ -57,19 +57,208 @@ export interface EditablePortInfo {
   kind: 'number' | 'boolean' | 'geometry' | 'point' | 'vector';
 }
 
+export interface MirrorAxisSegment {
+  p0: Vec2;
+  p1: Vec2;
+}
+
+export interface EditableSegmentGeometry {
+  endPoint: Vec2 | null;
+  startPoint: Vec2 | null;
+  tangent: Vec2 | null;
+  segmentCurves: Curve[];
+}
+
 export interface EditableSegmentInfo {
   nodeId: string;
   nodeKind: string;
   nodeLabel: string;
   displayLabel: string;
+  /** 1-based position in the sorted editable segment list */
   index: number;
+  /** Display badge text: user-defined segmentCode when set, otherwise `S${index}` */
+  badge: string;
+  /** User-defined custom segment code (trimmed), if any */
+  customCode?: string;
   endPoint: Vec2 | null;
   startPoint: Vec2 | null;
   tangent: Vec2 | null;
   segmentCurves: Curve[];
+  /** 对称成对镜像或节点图多重镜像时，除主副本外的其他镜像副本几何（供画布双侧点选与高亮） */
+  extraCopies?: EditableSegmentGeometry[];
   editablePorts: EditablePortInfo[];
   hasError: boolean;
   errorMessage?: string;
+}
+
+export function applyMirrorChainToPoint(p: Vec2, axes: MirrorAxisSegment[]): Vec2 {
+  let cur: Vec2 = { x: p.x, y: p.y };
+  for (const ax of axes) {
+    cur = mirrorPoint(cur, ax.p0, ax.p1);
+  }
+  return cur;
+}
+
+export function invertMirrorChainToPoint(p: Vec2, axes: MirrorAxisSegment[]): Vec2 {
+  let cur: Vec2 = { x: p.x, y: p.y };
+  for (let i = axes.length - 1; i >= 0; i--) {
+    cur = mirrorPoint(cur, axes[i].p0, axes[i].p1);
+  }
+  return cur;
+}
+
+export function applyMirrorChainToCurve(c: Curve, axes: MirrorAxisSegment[]): Curve {
+  let cur: Curve = c;
+  for (const ax of axes) {
+    cur = mirrorCurve(cur, ax.p0, ax.p1);
+  }
+  return cur;
+}
+
+export function applyMirrorChainToTangent(t: Vec2, axes: MirrorAxisSegment[]): Vec2 {
+  let v: Vec2 = { x: t.x, y: t.y };
+  for (const ax of axes) {
+    const tip = mirrorPoint({ x: ax.p0.x + v.x, y: ax.p0.y + v.y }, ax.p0, ax.p1);
+    v = { x: tip.x - ax.p0.x, y: tip.y - ax.p0.y };
+  }
+  return v;
+}
+
+function mirrorChainKey(axes: MirrorAxisSegment[]): string {
+  if (!axes.length) return '';
+  return axes
+    .map(
+      (a) =>
+        `${Math.round(a.p0.x * 10)},${Math.round(a.p0.y * 10)}:${Math.round(a.p1.x * 10)},${Math.round(a.p1.y * 10)}`,
+    )
+    .join('|');
+}
+
+function dedupeMirrorChains(chains: MirrorAxisSegment[][]): MirrorAxisSegment[][] {
+  const seen = new Set<string>();
+  const out: MirrorAxisSegment[][] = [];
+  for (const ch of chains) {
+    const k = mirrorChainKey(ch);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(ch);
+  }
+  return out;
+}
+
+/**
+ * 计算某个节点（控制点 param.point 或段落节点 seg.*）在最终渲染结果中经历的镜像变换链列表。
+ * 同时覆盖：
+ * 1. 节点图内部的 `rebar.mirror` 节点（按当前活跃/命中分支追踪）；
+ * 2. 布筋层的 `item.mirror`（仅镜像 / 对称成对）。
+ * 返回数组中的每一项是一条按顺序执行的镜像轴链；空数组 `[]` 表示原位置。
+ */
+export function getNodeMirrorChains(
+  item: Item,
+  result: ItemResult | undefined,
+  nodeId: string,
+): MirrorAxisSegment[][] {
+  const { nodes, edges } = item.graph;
+  const outputNode = nodes.find((n) => n.data.kind === 'output.rebar');
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const outputsByNode = result?.nodeOutputs ?? {};
+  const activeSet = result?.activeNodeIds ? new Set(result.activeNodeIds) : null;
+
+  let graphChains: MirrorAxisSegment[][] = [];
+
+  if (outputNode && (!activeSet || activeSet.has(nodeId))) {
+    const hasGraphMirror = nodes.some(
+      (n) => n.data.kind === 'rebar.mirror' && (!activeSet || activeSet.has(n.id)),
+    );
+    if (!hasGraphMirror) {
+      graphChains = [[]];
+    } else {
+      const outEdges = new Map<string, GraphEdge[]>();
+      const takenBranches = result?.takenBranches;
+      for (const e of edges) {
+        if (activeSet && (!activeSet.has(e.source) || !activeSet.has(e.target))) continue;
+        const chosenBranch = takenBranches?.[e.target];
+        if (chosenBranch && e.targetHandle !== 'cond' && e.targetHandle !== chosenBranch) {
+          continue;
+        }
+        const list = outEdges.get(e.source);
+        if (list) list.push(e);
+        else outEdges.set(e.source, [e]);
+      }
+
+      const collected: MirrorAxisSegment[][] = [];
+      const stack: Array<{ id: string; axes: MirrorAxisSegment[]; visited: Set<string> }> = [
+        { id: nodeId, axes: [], visited: new Set([nodeId]) },
+      ];
+      while (stack.length && collected.length < 16) {
+        const cur = stack.pop()!;
+        if (cur.id === outputNode.id) {
+          collected.push(cur.axes);
+          continue;
+        }
+        for (const e of outEdges.get(cur.id) ?? []) {
+          if (cur.visited.has(e.target)) continue;
+          const targetNode = nodeById.get(e.target);
+          if (!targetNode) continue;
+          let nextAxes = cur.axes;
+          if (targetNode.data.kind === 'rebar.mirror' && e.targetHandle === 'rebars') {
+            const rawAx = outputsByNode[targetNode.id]?._mirrorAxis as
+              | MirrorAxisSegment
+              | undefined;
+            if (rawAx?.p0 && rawAx?.p1) {
+              nextAxes = [...cur.axes, rawAx];
+            }
+          }
+          const nextVisited = new Set(cur.visited);
+          nextVisited.add(e.target);
+          stack.push({ id: e.target, axes: nextAxes, visited: nextVisited });
+        }
+      }
+      graphChains = collected.length ? dedupeMirrorChains(collected) : [[]];
+    }
+  } else {
+    graphChains = [[]];
+  }
+
+  const layoutAxis =
+    item.mirror && item.mirror.mode !== 'off' && result?.mirrorAxis
+      ? { p0: result.mirrorAxis.p0, p1: result.mirrorAxis.p1 }
+      : null;
+
+  if (!layoutAxis) return graphChains;
+  if (item.mirror?.mode === 'only') {
+    return dedupeMirrorChains(graphChains.map((ch) => [...ch, layoutAxis]));
+  }
+  // mode === 'pair'
+  return dedupeMirrorChains([
+    ...graphChains,
+    ...graphChains.map((ch) => [...ch, layoutAxis]),
+  ]);
+}
+
+export function getSegmentCode(node: GraphNode): string {
+  return String(node.data?.props?.segmentCode ?? '').trim();
+}
+
+const PURE_NUMBER_RE = /^[+-]?\d+(?:\.\d+)?$/;
+
+export function compareSegmentCodes(a: string, b: string): number {
+  const hasA = a.length > 0;
+  const hasB = b.length > 0;
+  if (hasA && !hasB) return -1;
+  if (!hasA && hasB) return 1;
+  if (!hasA && !hasB) return 0;
+  if (PURE_NUMBER_RE.test(a) && PURE_NUMBER_RE.test(b)) {
+    const diff = Number(a) - Number(b);
+    if (diff !== 0) return diff;
+  }
+  return a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
+}
+
+export function formatSegmentNodeWithCode(node: GraphNode): string {
+  const code = getSegmentCode(node);
+  const label = describeSegmentNodeLabel(node);
+  return code ? `[${code}] ${label}` : label;
 }
 
 export function getDirectTargetIds(node: GraphNode, portName: string): string[] {
@@ -262,36 +451,39 @@ export function findUnconnectedGeometrySlots(
   const activeEdges = edges.filter((e) => activeIds.has(e.source) && activeIds.has(e.target));
   const ordered = topoOrderNodes(activeNodes, activeEdges);
 
-  const slots: UnconnectedGeometrySlot[] = [];
+  const slots: Array<{ slot: UnconnectedGeometrySlot; code: string; order: number }> = [];
   let seq = 0;
   for (const node of ordered) {
     const def = getNodeDef(node.data.kind);
     if (!def) continue;
     const ports = getNodeInputs(def, node);
+    const segCode = node.data.kind.startsWith('seg.') ? getSegmentCode(node) : '';
     for (const port of ports) {
       if (port.type !== 'geometry') continue;
       if (isPortConnected(edges, node.id, port.name)) continue;
-      seq++;
-      const nodeLabel = describeSegmentNodeLabel(node);
+      const order = seq++;
+      const nodeLabel = formatSegmentNodeWithCode(node);
       const hintLabels = getDirectTargetLabels(node, port.name);
       const hint = hintLabels.length ? hintLabels.join('、') : undefined;
-      const label =
-        ports.filter((p) => p.type === 'geometry').length > 1
-          ? `${nodeLabel} · ${port.label}`
-          : `${nodeLabel} · ${port.label}`;
+      const label = `${nodeLabel} · ${port.label}`;
       slots.push({
-        nodeId: node.id,
-        nodeKind: node.data.kind,
-        nodeLabel,
-        portName: port.name,
-        portLabel: port.label,
-        variadic: Boolean(port.variadic),
-        label: seq > 1 ? label : label,
-        hint,
+        code: segCode,
+        order,
+        slot: {
+          nodeId: node.id,
+          nodeKind: node.data.kind,
+          nodeLabel,
+          portName: port.name,
+          portLabel: port.label,
+          variadic: Boolean(port.variadic),
+          label,
+          hint,
+        },
       });
     }
   }
-  return slots;
+  slots.sort((a, b) => compareSegmentCodes(a.code, b.code) || a.order - b.order);
+  return slots.map((entry) => entry.slot);
 }
 
 /**
@@ -317,7 +509,8 @@ export function findImportPickSlots(
     (i) => i.kind === 'construction' || i.kind === 'guide' || i.kind === 'rebar',
   );
 
-  const slots: ImportPickSlotDef[] = [];
+  const slots: Array<{ slot: ImportPickSlotDef; code: string; order: number }> = [];
+  let order = 0;
   for (const node of ordered) {
     const kind = node.data.kind;
     const def = getNodeDef(kind);
@@ -327,16 +520,20 @@ export function findImportPickSlots(
       if (!hasRebars) continue;
       const customLabel = String(node.data.props?.label ?? '').trim();
       slots.push({
-        slotKind: 'refRebarGroup',
-        nodeId: node.id,
-        nodeKind: kind,
-        nodeLabel: customLabel || def.label,
-        portName: 'targetItemId',
-        portLabel: '目标钢筋组',
-        variadic: false,
-        defaultMulti: false,
-        allowedKinds: ['rebar'],
-        label: customLabel || def.label,
+        code: '',
+        order: order++,
+        slot: {
+          slotKind: 'refRebarGroup',
+          nodeId: node.id,
+          nodeKind: kind,
+          nodeLabel: customLabel || def.label,
+          portName: 'targetItemId',
+          portLabel: '目标钢筋组',
+          variadic: false,
+          defaultMulti: false,
+          allowedKinds: ['rebar'],
+          label: customLabel || def.label,
+        },
       });
       continue;
     }
@@ -345,16 +542,20 @@ export function findImportPickSlots(
       if (!hasRebars) continue;
       const customLabel = String(node.data.props?.label ?? '').trim();
       slots.push({
-        slotKind: 'refRebarGroups',
-        nodeId: node.id,
-        nodeKind: kind,
-        nodeLabel: customLabel || def.label,
-        portName: 'targetItemIds',
-        portLabel: '目标钢筋组（可多选）',
-        variadic: true,
-        defaultMulti: true,
-        allowedKinds: ['rebar'],
-        label: customLabel || def.label,
+        code: '',
+        order: order++,
+        slot: {
+          slotKind: 'refRebarGroups',
+          nodeId: node.id,
+          nodeKind: kind,
+          nodeLabel: customLabel || def.label,
+          portName: 'targetItemIds',
+          portLabel: '目标钢筋组（可多选）',
+          variadic: true,
+          defaultMulti: true,
+          allowedKinds: ['rebar'],
+          label: customLabel || def.label,
+        },
       });
       continue;
     }
@@ -363,45 +564,55 @@ export function findImportPickSlots(
       if (!hasGuides) continue;
       const customLabel = String(node.data.props?.label ?? '').trim();
       slots.push({
-        slotKind: 'refGuideLine',
-        nodeId: node.id,
-        nodeKind: kind,
-        nodeLabel: customLabel || def.label,
-        portName: 'targetItemId',
-        portLabel: '目标参考线',
-        variadic: false,
-        defaultMulti: false,
-        allowedKinds: ['guide'],
-        label: customLabel || def.label,
+        code: '',
+        order: order++,
+        slot: {
+          slotKind: 'refGuideLine',
+          nodeId: node.id,
+          nodeKind: kind,
+          nodeLabel: customLabel || def.label,
+          portName: 'targetItemId',
+          portLabel: '目标参考线',
+          variadic: false,
+          defaultMulti: false,
+          allowedKinds: ['guide'],
+          label: customLabel || def.label,
+        },
       });
       continue;
     }
 
     if (!hasAnyGeometry) continue;
     const ports = getNodeInputs(def, node);
+    const segCode = kind.startsWith('seg.') ? getSegmentCode(node) : '';
     for (const port of ports) {
       if (port.type !== 'geometry') continue;
       if (isPortConnected(edges, node.id, port.name)) continue;
-      const nodeLabel = describeSegmentNodeLabel(node);
+      const nodeLabel = formatSegmentNodeWithCode(node);
       const hintLabels = getDirectTargetLabels(node, port.name);
       const hint = hintLabels.length ? hintLabels.join('、') : undefined;
       slots.push({
-        slotKind: 'directGeometry',
-        nodeId: node.id,
-        nodeKind: kind,
-        nodeLabel,
-        portName: port.name,
-        portLabel: port.label,
-        variadic: Boolean(port.variadic),
-        defaultMulti: false,
-        allowedKinds: ['construction', 'guide', 'rebar'],
-        label: `${nodeLabel} · ${port.label}`,
-        hint,
+        code: segCode,
+        order: order++,
+        slot: {
+          slotKind: 'directGeometry',
+          nodeId: node.id,
+          nodeKind: kind,
+          nodeLabel,
+          portName: port.name,
+          portLabel: port.label,
+          variadic: Boolean(port.variadic),
+          defaultMulti: false,
+          allowedKinds: ['construction', 'guide', 'rebar'],
+          label: `${nodeLabel} · ${port.label}`,
+          hint,
+        },
       });
     }
   }
 
-  return slots;
+  slots.sort((a, b) => compareSegmentCodes(a.code, b.code) || a.order - b.order);
+  return slots.map((entry) => entry.slot);
 }
 
 /**
@@ -526,22 +737,29 @@ export function extractEditableSegments(
 ): EditableSegmentInfo[] {
   if (item.kind !== 'rebar' || item.simpleRebar) return [];
   const { nodes, edges } = item.graph;
-  const activeIds = findActiveNodeIds(nodes, edges, 'rebar');
+  const staticActiveIds = findActiveNodeIds(nodes, edges, 'rebar');
+  const activeIds = result?.activeNodeIds
+    ? new Set(result.activeNodeIds.filter((id) => staticActiveIds.has(id)))
+    : staticActiveIds;
   const activeNodes = nodes.filter((n) => activeIds.has(n.id));
   const activeEdges = edges.filter((e) => activeIds.has(e.source) && activeIds.has(e.target));
   const ordered = topoOrderNodes(activeNodes, activeEdges);
 
   const outputsByNode = result?.nodeOutputs ?? {};
   const issues = result?.issues ?? [];
-  const list: EditableSegmentInfo[] = [];
+  const rawList: Array<{
+    topoOrder: number;
+    customCode: string;
+    item: Omit<EditableSegmentInfo, 'index' | 'badge'>;
+  }> = [];
 
-  let segIdx = 0;
+  let topoOrder = 0;
   for (const node of ordered) {
     if (!node.data.kind.startsWith('seg.')) continue;
     const editablePorts = getEditableUnconnectedPorts(node, edges);
     if (!editablePorts.length) continue;
 
-    segIdx++;
+    const customCode = getSegmentCode(node);
     const def = getNodeDef(node.data.kind);
     const out = outputsByNode[node.id];
     const curPath: RebarPath | undefined = isRebarPath(out?.path) ? out.path : undefined;
@@ -568,28 +786,82 @@ export function extractEditableSegments(
       segmentCurves = curPath.curves;
     }
 
-    const startPoint: Vec2 | null = prevPath?.endPoint ?? null;
-    const endPoint: Vec2 | null = curPath?.endPoint ?? (out?.endPoint as Vec2 | undefined) ?? startPoint;
-    const tangent: Vec2 | null = curPath?.tangent ?? (out?.tangent as Vec2 | undefined) ?? null;
+    const baseStart: Vec2 | null = prevPath?.endPoint ?? null;
+    const baseEnd: Vec2 | null =
+      curPath?.endPoint ?? (out?.endPoint as Vec2 | undefined) ?? baseStart;
+    const baseTangent: Vec2 | null =
+      curPath?.tangent ?? (out?.tangent as Vec2 | undefined) ?? null;
+
+    const mirrorChains = getNodeMirrorChains(item, result, node.id);
+    const buildCopy = (axes: MirrorAxisSegment[]): EditableSegmentGeometry => {
+      if (!axes.length) {
+        return {
+          segmentCurves,
+          startPoint: baseStart,
+          endPoint: baseEnd,
+          tangent: baseTangent,
+        };
+      }
+      try {
+        return {
+          segmentCurves: segmentCurves.map((c) => applyMirrorChainToCurve(c, axes)),
+          startPoint: baseStart ? applyMirrorChainToPoint(baseStart, axes) : null,
+          endPoint: baseEnd ? applyMirrorChainToPoint(baseEnd, axes) : null,
+          tangent: baseTangent ? applyMirrorChainToTangent(baseTangent, axes) : null,
+        };
+      } catch {
+        return {
+          segmentCurves,
+          startPoint: baseStart,
+          endPoint: baseEnd,
+          tangent: baseTangent,
+        };
+      }
+    };
+
+    const copies = mirrorChains.map(buildCopy);
+    const primaryCopy = copies[0] ?? {
+      segmentCurves,
+      startPoint: baseStart,
+      endPoint: baseEnd,
+      tangent: baseTangent,
+    };
+    const extraCopies = copies.length > 1 ? copies.slice(1) : undefined;
 
     const err = issues.find((i) => i.nodeId === node.id && i.severity === 'error');
-    list.push({
-      nodeId: node.id,
-      nodeKind: node.data.kind,
-      nodeLabel: def?.label ?? node.data.kind,
-      displayLabel: describeSegmentNodeLabel(node),
-      index: segIdx,
-      endPoint,
-      startPoint,
-      tangent,
-      segmentCurves,
-      editablePorts,
-      hasError: Boolean(err),
-      errorMessage: err?.message,
+    rawList.push({
+      topoOrder: topoOrder++,
+      customCode,
+      item: {
+        nodeId: node.id,
+        nodeKind: node.data.kind,
+        nodeLabel: def?.label ?? node.data.kind,
+        displayLabel: describeSegmentNodeLabel(node),
+        ...(customCode ? { customCode } : {}),
+        endPoint: primaryCopy.endPoint,
+        startPoint: primaryCopy.startPoint,
+        tangent: primaryCopy.tangent,
+        segmentCurves: primaryCopy.segmentCurves,
+        ...(extraCopies ? { extraCopies } : {}),
+        editablePorts,
+        hasError: Boolean(err),
+        errorMessage: err?.message,
+      },
     });
   }
 
-  return list;
+  rawList.sort(
+    (a, b) => compareSegmentCodes(a.customCode, b.customCode) || a.topoOrder - b.topoOrder,
+  );
+
+  return rawList.map((entry, idx) => {
+    const index = idx + 1;
+    return {
+      ...entry.item,
+      index,
+      badge: entry.customCode || `S${index}`,
+    };
+  });
 }
 
 /**

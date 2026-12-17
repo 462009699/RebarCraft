@@ -315,7 +315,11 @@ export function TemplateLibrary() {
                           <span className="template-param-val">
                             {p.kind === 'point'
                               ? `可画布拖拽 (${Math.round(p.x)}, ${Math.round(p.y)})`
-                              : `${p.value} ${p.unit}`}
+                              : p.kind === 'boolean'
+                                ? p.value
+                                  ? '开关：默认开'
+                                  : '开关：默认关'
+                                : `${p.value} ${p.unit}`}
                           </span>
                         </div>
                       ))}
